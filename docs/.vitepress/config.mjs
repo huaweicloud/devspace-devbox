@@ -14,6 +14,7 @@ export default defineConfig({
       { text: "CLI 参考", link: "/cli/" },
       { text: "SKILL 参考", link: "/skill/" },
       { text: "更新日志", link: "/changelog" },
+      { text: "技术博客", link: "/blog/" },
     ],
     sidebar: [
       {
@@ -87,6 +88,12 @@ export default defineConfig({
           { text: "更新日志", link: "/changelog" },
           { text: "问题排查", link: "/reference/troubleshooting" },
           { text: "免责声明", link: "/reference/disclaimer" },
+        ],
+      },
+      {
+        text: "技术博客",
+        items: [
+          { text: "博客列表", link: "/blog/" },
         ],
       },
     ],
