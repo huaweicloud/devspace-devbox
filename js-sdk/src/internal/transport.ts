@@ -21,6 +21,10 @@ import { VERSION } from '../version.js';
 import { objectValue, optionalString, type WireObject } from './wire.js';
 
 const RETRY_DELAYS_MS = [100, 200] as const;
+const PROBE_TIMEOUT_MS = 5_000;
+const PROBE_DELETED = '；沙箱已删除或已停止，重试无用';
+const PROBE_ALIVE = '；沙箱存活，瞬时问题（端口或代理）';
+const PROBE_UNREACHABLE = '；沙箱不可达，网络问题或 envd 未就绪';
 type FetchResponse = Awaited<ReturnType<typeof fetch>>;
 
 export type QueryValue = string | number | boolean | null | undefined;
@@ -133,6 +137,7 @@ export class Transport {
   readonly #dispatcher: Dispatcher;
   readonly #ownsDispatcher: boolean;
   readonly #onResponse?: (headers: FetchResponse['headers']) => void;
+  readonly #probeDataPlane: boolean;
   readonly #streams = new Set<ConnectStream>();
 
   constructor(
@@ -142,6 +147,8 @@ export class Transport {
       timeoutMs?: number;
       dispatcher?: Dispatcher;
       onResponse?: (headers: FetchResponse['headers']) => void;
+      /** Enrich data-plane failures with an EnvD /health diagnosis. */
+      probeDataPlane?: boolean;
     } = {},
   ) {
     this.#baseUrl = baseUrl.replace(/\/$/, '');
@@ -150,6 +157,7 @@ export class Transport {
     this.#dispatcher = options.dispatcher ?? new Agent();
     this.#ownsDispatcher = !options.dispatcher;
     this.#onResponse = options.onResponse;
+    this.#probeDataPlane = options.probeDataPlane ?? false;
   }
 
   async request<T = unknown>(
@@ -301,8 +309,35 @@ export class Transport {
           await sleep(RETRY_DELAYS_MS[attempt] ?? 0);
           continue;
         }
-        throw mapTransportError(error);
+        const mapped = mapTransportError(error);
+        await this.#probeFailure(mapped);
+        throw mapped;
       }
+    }
+  }
+
+  async #probeFailure(error: Error): Promise<void> {
+    if (!this.#probeDataPlane || !(error instanceof DevBoxError)) {
+      return;
+    }
+    try {
+      const response = await fetch(this.#url('/health'), {
+        method: 'GET',
+        headers: this.#headers,
+        redirect: 'manual',
+        signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+        dispatcher: this.#dispatcher,
+      });
+      await response.body?.cancel();
+      if (response.status === 404) {
+        appendProbeMessage(error, PROBE_DELETED);
+      } else if (response.ok) {
+        appendProbeMessage(error, PROBE_ALIVE);
+      } else {
+        appendProbeMessage(error, PROBE_UNREACHABLE);
+      }
+    } catch {
+      appendProbeMessage(error, PROBE_UNREACHABLE);
     }
   }
 
@@ -527,6 +562,12 @@ function normalizeStreamTimeout(value?: number): number | undefined {
     throw new RangeError('timeoutMs must be non-negative');
   }
   return Math.max(1, Math.round(value));
+}
+
+function appendProbeMessage(error: DevBoxError, diagnosis: string): void {
+  if (!error.message.includes(diagnosis)) {
+    error.message += diagnosis;
+  }
 }
 
 function mapTransportError(error: unknown): Error {

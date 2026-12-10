@@ -5,11 +5,13 @@
 import { Envd } from '../envd/api.js';
 import { ConflictError, NotFoundError, ProtocolError } from '../errors.js';
 import { Transport } from '../internal/transport.js';
-import { checkedTimeout, identifier, objectValue } from '../internal/wire.js';
+import { checkedTimeout, identifier, objectItems, objectValue } from '../internal/wire.js';
 import {
   parseSandboxInfo,
+  parseSandboxMetricsPoint,
   type SandboxConnection,
   type SandboxInfo,
+  type SandboxMetricsPoint,
   SandboxState,
 } from '../models.js';
 import { Commands } from './commands/index.js';
@@ -40,6 +42,13 @@ const CONNECT_TOKEN_EXPIRATION_HEADER = 'X-Devbox-Connect-Token-Expiration';
 export interface PauseSandboxOptions {
   memory?: boolean;
   mode?: 'full' | 'filesystem';
+}
+
+export interface SandboxMetricsOptions {
+  /** Inclusive start time in Unix seconds; omitted uses the first stored sample. */
+  start?: number;
+  /** Inclusive end time in Unix seconds; omitted uses the last stored sample. */
+  end?: number;
 }
 
 export class Sandbox {
@@ -151,6 +160,38 @@ export class Sandbox {
       objectValue(await this.#control.request('GET', `/sandboxes/${identifier(this.sandboxId)}`)),
     );
     return this.#info;
+  }
+
+  /**
+   * Returns historical resource samples from the Manager metrics API.
+   * `start`/`end` are inclusive Unix seconds; omitted bounds use the first and
+   * last samples stored for this sandbox.
+   */
+  async getMetrics(options: SandboxMetricsOptions = {}): Promise<SandboxMetricsPoint[]> {
+    this.#ensureUsable();
+    const params: Record<string, number> = {};
+    for (const [name, value] of [
+      ['start', options.start],
+      ['end', options.end],
+    ] as const) {
+      if (value !== undefined) {
+        if (!Number.isInteger(value) || value < 0) {
+          throw new RangeError(`${name} must be a non-negative integer Unix timestamp`);
+        }
+        params[name] = value;
+      }
+    }
+    if (options.start !== undefined && options.end !== undefined && options.start > options.end) {
+      throw new RangeError('start must be less than or equal to end');
+    }
+    const body = await this.#control.request(
+      'GET',
+      `/sandboxes/${identifier(this.sandboxId)}/metrics`,
+      {
+        params,
+      },
+    );
+    return objectItems(body).map(parseSandboxMetricsPoint);
   }
 
   /** Reports whether the sandbox is running; false when it no longer exists. */
@@ -303,6 +344,7 @@ export class Sandbox {
         timeoutMs: this.#context.requestTimeoutMs,
         dispatcher: this.#context.dispatcher,
         onResponse: (headers) => this.#handleRefreshedConnectToken(headers),
+        probeDataPlane: true,
       });
     }
     return this.#gateway;

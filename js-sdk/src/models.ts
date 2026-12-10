@@ -133,6 +133,24 @@ export interface EnvdMetrics {
   oomKills?: OomKill[];
 }
 
+/** One historical resource sample returned by the Manager metrics API. */
+export interface SandboxMetricsPoint {
+  timestamp: Date;
+  timestampUnix: number;
+  cpuCount: number;
+  cpuUsedPct: number;
+  memTotal: number;
+  memUsed: number;
+  memCache: number;
+  diskTotal: number;
+  diskUsed: number;
+  cpuPossible: number;
+  cpuTarget: number;
+  cpuTargetAttempts: number;
+  cpuWritePendingMs: number;
+  envdVersion: string;
+}
+
 /** Metadata of a file or directory in the sandbox. */
 export interface FileInfo {
   name: string;
@@ -295,6 +313,25 @@ export function parseEnvdMetrics(value: WireObject): EnvdMetrics {
     diskTotal: numberValue(pick(value, 'disk_total')),
     diskUsed: numberValue(pick(value, 'disk_used')),
     ...(Array.isArray(oomKills) ? { oomKills: oomKills.map((entry) => parseOomKill(entry)) } : {}),
+  };
+}
+
+export function parseSandboxMetricsPoint(value: WireObject): SandboxMetricsPoint {
+  return {
+    timestamp: dateValue(pick(value, 'timestamp')),
+    timestampUnix: numberValue(pick(value, 'timestampUnix', 'timestamp_unix')),
+    cpuCount: numberValue(pick(value, 'cpuCount', 'cpu_count')),
+    cpuUsedPct: numberValue(pick(value, 'cpuUsedPct', 'cpu_used_pct')),
+    memTotal: numberValue(pick(value, 'memTotal', 'mem_total')),
+    memUsed: numberValue(pick(value, 'memUsed', 'mem_used')),
+    memCache: numberValue(pick(value, 'memCache', 'mem_cache')),
+    diskTotal: numberValue(pick(value, 'diskTotal', 'disk_total')),
+    diskUsed: numberValue(pick(value, 'diskUsed', 'disk_used')),
+    cpuPossible: numberValue(pick(value, 'cpuPossible', 'cpu_possible')),
+    cpuTarget: numberValue(pick(value, 'cpuTarget', 'cpu_target')),
+    cpuTargetAttempts: numberValue(pick(value, 'cpuTargetAttempts', 'cpu_target_attempts')),
+    cpuWritePendingMs: numberValue(pick(value, 'cpuWritePendingMs', 'cpu_write_pending_ms')),
+    envdVersion: stringValue(pick(value, 'envdVersion', 'envd_version')),
   };
 }
 
