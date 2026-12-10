@@ -286,20 +286,82 @@ def test_create_uses_manager_contract() -> None:
 
 
 @pytest.mark.parametrize("public", [True, False])
-def test_create_network_and_full_pause(public: bool) -> None:
+def test_create_network_and_pause_memory(public: bool) -> None:
+    pause_bodies: list[object] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
         if request.url.path.endswith("/pause"):
-            assert body == {"memory": True}
+            pause_bodies.append(json.loads(request.content) if request.content else None)
             return httpx.Response(204)
+        body = json.loads(request.content)
         assert body["network"] == {"allowPublicTraffic": public}
         return httpx.Response(201, json=connection_response())
 
     with client(handler) as api:
         sandbox = api.sandboxes.create(network={"allow_public_traffic": public})
-        sandbox.pause(mode="full")
-        with pytest.raises(ValueError, match="full memory"):
-            sandbox.pause(memory=False)
+        sandbox.pause(memory=True)
+        sandbox.pause(memory=False)
+        sandbox.pause()
+
+    assert pause_bodies == [{"memory": True}, {"memory": False}, None]
+
+
+def test_pause_memory_rejects_non_boolean() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/pause"):
+            return httpx.Response(204)
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        sandbox = api.sandboxes.create()
+        with pytest.raises(ValueError, match="memory must be a boolean"):
+            sandbox.pause(memory="filesystem")  # type: ignore[arg-type]
+        sandbox.close()
+
+
+def test_resume_and_connect_memory_body() -> None:
+    captured: list[dict[str, object]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content))
+        if request.url.path.endswith("/resume"):
+            return httpx.Response(201, json=connection_response())
+        if request.url.path.endswith("/connect"):
+            return httpx.Response(200, json=connection_response())
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        sandbox = api.sandboxes.create()
+        sandbox.resume(memory=False)
+        sandbox.resume()
+        api.sandboxes.connect("sbx_123", memory=False)
+        api.sandboxes.connect("sbx_123")
+        sandbox.close()
+
+    assert captured[1:] == [
+        {"timeout": 300, "memory": False},
+        {"timeout": 300},
+        {"timeout": 300, "memory": False},
+        {"timeout": 300},
+    ]
+
+
+def test_memory_snapshot_required_code_is_readable() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/resume"):
+            return httpx.Response(
+                409,
+                json={"error": "memory_snapshot_required", "message": "snapshot has no memory"},
+            )
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        sandbox = api.sandboxes.create()
+        with pytest.raises(ConflictError) as excinfo:
+            sandbox.resume(memory=True)
+        assert excinfo.value.code == "memory_snapshot_required"
+        assert excinfo.value.status_code == 409
+        sandbox.close()
 
 
 def test_create_serializes_auto_resume_lifecycle() -> None:
@@ -347,6 +409,68 @@ def test_auto_resume_requires_pause_lifecycle() -> None:
         pytest.raises(ValueError, match="requires"),
     ):
         api.sandboxes.create(lifecycle=SandboxLifecycle(on_timeout="kill", auto_resume=True))
+
+
+def test_create_serializes_filesystem_snapshot() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        api.sandboxes.create(lifecycle=SandboxLifecycle(on_timeout="pause", snapshot="filesystem"))
+
+    body = json.loads(captured[0].content)
+    assert body["lifecycle"] == {
+        "onTimeout": "pause",
+        "autoResume": False,
+        "snapshot": "filesystem",
+    }
+
+
+def test_create_omits_default_memory_snapshot() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        api.sandboxes.create(lifecycle=SandboxLifecycle(on_timeout="pause"))
+
+    body = json.loads(captured[0].content)
+    assert body["lifecycle"] == {"onTimeout": "pause", "autoResume": False}
+
+
+def test_filesystem_snapshot_requires_pause() -> None:
+    with (
+        client(lambda _: pytest.fail("request should not be sent")) as api,
+        pytest.raises(ValueError, match="snapshot requires on_timeout='pause'"),
+    ):
+        api.sandboxes.create(lifecycle=SandboxLifecycle(on_timeout="kill", snapshot="filesystem"))
+
+
+def test_filesystem_snapshot_rejects_auto_resume() -> None:
+    with (
+        client(lambda _: pytest.fail("request should not be sent")) as api,
+        pytest.raises(ValueError, match="auto_resume_requires_memory_snapshot"),
+    ):
+        api.sandboxes.create(
+            lifecycle=SandboxLifecycle(on_timeout="pause", auto_resume=True, snapshot="filesystem")
+        )
+
+
+def test_lifecycle_snapshot_defaults_to_memory_for_old_servers() -> None:
+    lifecycle = SandboxLifecycle.from_wire({"onTimeout": "pause", "autoResume": True})
+    assert lifecycle is not None
+    assert lifecycle.snapshot == "memory"
+
+    parsed = SandboxLifecycle.from_wire(
+        {"onTimeout": "pause", "autoResume": False, "snapshot": "filesystem"}
+    )
+    assert parsed is not None
+    assert parsed.snapshot == "filesystem"
 
 
 def test_missing_token_expiration_is_not_inferred_from_tunnel_expiration() -> None:

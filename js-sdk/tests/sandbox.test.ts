@@ -6,7 +6,7 @@ import type { MockAgent } from 'undici';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DevBox } from '../src/client.js';
 import { ConflictError, ProtocolError } from '../src/errors.js';
-import { parseConnection, SandboxState } from '../src/models.js';
+import { parseConnection, parseSandboxInfo, SandboxState } from '../src/models.js';
 import { connectBody, mockAgent, sandboxResponse } from './helpers.js';
 
 describe('sandboxes', () => {
@@ -16,15 +16,22 @@ describe('sandboxes', () => {
     agent = undefined;
   });
 
-  it.each([true, false])('serializes public traffic %s and full pause', async (publicTraffic) => {
+  it.each([true, false])('serializes public traffic %s and pause memory', async (publicTraffic) => {
     agent = mockAgent();
     const pool = agent.get('https://manager.example.test');
     pool.intercept({ path: '/sandboxes', method: 'POST' }).reply(({ body }) => {
       expect(JSON.parse(String(body)).network).toEqual({ allowPublicTraffic: publicTraffic });
       return { statusCode: 201, data: sandboxResponse };
     });
+    for (const expected of ['{"memory":true}', '{"memory":false}']) {
+      pool.intercept({ path: '/sandboxes/sbx-1/pause', method: 'POST' }).reply(({ body }) => {
+        expect(String(body)).toBe(expected);
+        return { statusCode: 204 };
+      });
+    }
     pool.intercept({ path: '/sandboxes/sbx-1/pause', method: 'POST' }).reply(({ body }) => {
-      expect(JSON.parse(String(body))).toEqual({ memory: true });
+      // Omitted memory must not send the field, so the server default applies.
+      expect(body ?? '').toEqual('');
       return { statusCode: 204 };
     });
     const client = new DevBox({
@@ -36,12 +43,81 @@ describe('sandboxes', () => {
       const sandbox = await client.sandboxes.create('default', {
         network: { allowPublicTraffic: publicTraffic },
       });
-      await sandbox.pause({ mode: 'full' });
-      await expect(sandbox.pause({ memory: false })).rejects.toThrow('full memory');
+      await sandbox.pause({ memory: true });
+      await sandbox.pause({ memory: false });
+      await sandbox.pause();
       agent.assertNoPendingInterceptors();
     } finally {
       await client.close();
     }
+  });
+
+  it('rejects a non-boolean pause memory', async () => {
+    agent = mockAgent();
+    agent
+      .get('https://manager.example.test')
+      .intercept({ path: '/sandboxes', method: 'POST' })
+      .reply(201, sandboxResponse);
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    const sandbox = await client.sandboxes.create();
+    await expect(sandbox.pause({ memory: 'filesystem' as unknown as boolean })).rejects.toThrow(
+      'memory must be a boolean',
+    );
+    await client.close();
+  });
+
+  it('sends memory on resume and connect only when provided', async () => {
+    agent = mockAgent();
+    const manager = agent.get('https://manager.example.test');
+    manager.intercept({ path: '/sandboxes', method: 'POST' }).reply(201, sandboxResponse);
+    for (const expected of ['{"timeout":300,"memory":false}', '{"timeout":300}']) {
+      manager.intercept({ path: '/sandboxes/sbx-1/resume', method: 'POST' }).reply(({ body }) => {
+        expect(String(body)).toBe(expected);
+        return { statusCode: 201, data: sandboxResponse };
+      });
+    }
+    for (const expected of ['{"timeout":300,"memory":false}', '{"timeout":300}']) {
+      manager.intercept({ path: '/sandboxes/sbx-1/connect', method: 'POST' }).reply(({ body }) => {
+        expect(String(body)).toBe(expected);
+        return { statusCode: 200, data: sandboxResponse };
+      });
+    }
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    const sandbox = await client.sandboxes.create();
+    await sandbox.resume({ memory: false });
+    await sandbox.resume();
+    await client.sandboxes.connect('sbx-1', { memory: false });
+    await client.sandboxes.connect('sbx-1');
+    agent.assertNoPendingInterceptors();
+    await client.close();
+  });
+
+  it('exposes memory_snapshot_required as the conflict code', async () => {
+    agent = mockAgent();
+    const manager = agent.get('https://manager.example.test');
+    manager.intercept({ path: '/sandboxes', method: 'POST' }).reply(201, sandboxResponse);
+    manager.intercept({ path: '/sandboxes/sbx-1/resume', method: 'POST' }).reply(409, {
+      error: 'memory_snapshot_required',
+      message: 'snapshot has no memory',
+    });
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    const sandbox = await client.sandboxes.create();
+    const error = await sandbox.resume({ memory: true }).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(ConflictError);
+    expect((error as ConflictError).code).toBe('memory_snapshot_required');
+    await client.close();
   });
 
   it('pauses and resumes with fresh runtime credentials', async () => {
@@ -336,6 +412,57 @@ describe('sandboxes', () => {
       }),
     ).rejects.toThrow('requires');
     await client.close();
+  });
+
+  it('serializes filesystem snapshots and validates combinations', async () => {
+    agent = mockAgent();
+    const pool = agent.get('https://manager.example.test');
+    pool.intercept({ path: '/sandboxes', method: 'POST' }).reply(({ body }) => {
+      expect(JSON.parse(String(body)).lifecycle).toEqual({
+        onTimeout: 'pause',
+        autoResume: false,
+        snapshot: 'filesystem',
+      });
+      return { statusCode: 201, data: sandboxResponse };
+    });
+    const client = new DevBox({
+      apiKey: 'key',
+      apiUrl: 'https://manager.example.test',
+      dispatcher: agent,
+    });
+    await client.sandboxes.create('default', {
+      lifecycle: { onTimeout: 'pause', snapshot: 'filesystem' },
+    });
+    await expect(
+      client.sandboxes.create('default', {
+        lifecycle: { onTimeout: 'pause', autoResume: true, snapshot: 'filesystem' },
+      }),
+    ).rejects.toThrow('auto_resume_requires_memory_snapshot');
+    await expect(
+      client.sandboxes.create('default', {
+        lifecycle: { onTimeout: 'kill', snapshot: 'filesystem' },
+      }),
+    ).rejects.toThrow("snapshot requires onTimeout='pause'");
+    agent.assertNoPendingInterceptors();
+    await client.close();
+  });
+
+  it('defaults a missing snapshot to memory for old servers', () => {
+    const info = parseSandboxInfo({
+      sandboxId: 'sbx-1',
+      templateId: 'default',
+      state: 'paused',
+      lifecycle: { onTimeout: 'pause', autoResume: true },
+    });
+    expect(info.lifecycle?.snapshot).toBe('memory');
+
+    const filesystem = parseSandboxInfo({
+      sandboxId: 'sbx-1',
+      templateId: 'default',
+      state: 'paused',
+      lifecycle: { onTimeout: 'pause', autoResume: false, snapshot: 'filesystem' },
+    });
+    expect(filesystem.lifecycle?.snapshot).toBe('filesystem');
   });
 
   it('connects to a sandbox with explicit options', async () => {

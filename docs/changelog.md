@@ -5,6 +5,21 @@ description: DevBox 的版本与能力变更记录。
 
 # 更新日志
 
+## 2026-12-10
+
+### 新增
+
+- 暂停/恢复按场景选择快照类型：`pause`、`resume`、`connect` 接受 `memory: false`，只持久化文件系统，快照更小、暂停更快；省略或 `memory: true` 保持全量内存快照。
+- 创建参数 `lifecycle.snapshot`（`memory` / `filesystem`，默认 `memory`）选择超时暂停的快照类型；`autoPauseMemory: false` 作为 E2B 兼容别名，两者冲突返回 400。
+- 快照类型回显：沙箱对象 `lifecycle.snapshot` 可读取；旧服务端缺失该字段时按 `memory` 兼容。
+- 错误码：`lifecycle.snapshot=filesystem` 与 `autoResume=true` 返回 400 `auto_resume_requires_memory_snapshot`；显式 `memory: true` 恢复仅文件系统快照返回 409 `memory_snapshot_required`。
+- CLI：`devbox sandbox pause|resume --memory=false`、`devbox sandbox create --lifecycle.snapshot filesystem`，中英文案同步。
+
+### 变更
+
+- Python / JS SDK 移除从未生效的 `mode` 参数（原值一律抛错）；改用 `memory` 布尔开关，0.1.0 预发布期间无迁移成本。
+- 恢复省略 `memory` 时按快照实际类型自适应：有内存快照恢复现场，仅文件系统快照冷启动。
+
 ## 2026-11-27
 
 ### 新增

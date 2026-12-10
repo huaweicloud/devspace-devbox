@@ -25,7 +25,8 @@ devbox sandbox create <templateID>
 | `-d, --detach` | 只创建沙箱，不进入终端 |
 | `-u, --user` | 在沙箱内以指定用户打开终端，用户须已存在 |
 | `--lifecycle.ontimeout` | 到期动作：`pause` 或 `kill` |
-| `--lifecycle.autoresume` | 到期暂停后允许网关自动恢复，需配合 `--lifecycle.ontimeout pause` |
+| `--lifecycle.snapshot` | 超时暂停的快照类型：`memory`（默认）或 `filesystem`（仅文件系统）；需配合 `--lifecycle.ontimeout pause` |
+| `--lifecycle.autoresume` | 到期暂停后允许网关自动恢复，需配合 `--lifecycle.ontimeout pause`；不能与 `--lifecycle.snapshot filesystem` 同用 |
 | `--network.allow-public-traffic=false` | 应用端口访问需要连接凭证；省略此选项时允许匿名访问应用端口 |
 
 ### 只创建不进终端
@@ -86,10 +87,11 @@ devbox sandbox info <sandboxID> -f json
 
 ## 暂停沙箱
 
-暂停会保存沙箱的内存与磁盘状态：
+默认保存沙箱的内存与磁盘状态；`--memory=false` 只持久化文件系统，快照更小、暂停更快，恢复时冷启动：
 
 ```bash
 devbox sandbox pause <sandboxID>
+devbox sandbox pause <sandboxID> --memory=false
 ```
 
 ## 恢复沙箱
@@ -99,11 +101,15 @@ devbox sandbox pause <sandboxID>
 ```bash
 devbox sandbox resume <sandboxID>
 devbox sandbox resume <sandboxID> -t 600
+devbox sandbox resume <sandboxID> --memory=false
 ```
 
 | 参数 | 说明 |
 | --- | --- |
 | `-t, --timeout` | 恢复后的存活时间，单位秒（10–86400）；省略时使用服务默认时长 |
+| `--memory` | `--memory=false` 允许仅文件系统快照冷启动；未显式传入时不发送该字段，服务端按快照实际类型自适应。`--memory`（或 `--memory=true`）要求内存快照 |
+
+对仅文件系统快照显式要求内存恢复时服务端返回 409 `memory_snapshot_required`，不要重试，改用 `--memory=false` 或省略该参数。
 
 ## 重设存活时间
 

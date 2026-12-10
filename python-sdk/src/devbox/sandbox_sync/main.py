@@ -6,7 +6,7 @@ import threading
 from collections.abc import Mapping
 from dataclasses import replace
 from types import TracebackType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import httpx
 
@@ -28,6 +28,7 @@ from ..sandbox.sandbox_api import (
     _gateway_url,
     _id,
     _mapping,
+    _memory_body,
     _pause_body,
     _sandbox_payload,
     _sync_control,
@@ -161,6 +162,7 @@ class Sandbox:
         sandbox_id: str,
         *,
         timeout: int = 300,
+        memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -183,7 +185,7 @@ class Sandbox:
                 config.request_timeout,
                 gateway_url=config.gateway_url,
                 owns_control=True,
-            ).connect(sandbox_id, timeout=timeout)
+            ).connect(sandbox_id, timeout=timeout, memory=memory)
         except BaseException:
             transport.close()
             raise
@@ -220,24 +222,25 @@ class Sandbox:
             json_body={"duration": _checked_timeout(duration)},
         )
 
-    def pause(
-        self, *, memory: bool | None = None, mode: Literal["full", "filesystem"] | None = None
-    ) -> None:
-        """Save memory and disk, then close local runtime connections. Context
-        manager exit still deletes it; use ``close()`` to keep it resumable.
+    def pause(self, *, memory: bool | None = None) -> None:
+        """Save a snapshot then close local runtime connections.
+
+        ``memory=False`` persists only the filesystem; omitted keeps the full
+        memory snapshot. Context manager exit still deletes the sandbox; use
+        ``close()`` to keep it resumable.
         """
         self._control.request(
-            "POST", f"/sandboxes/{_id(self.sandbox_id)}/pause", json_body=_pause_body(memory, mode)
+            "POST", f"/sandboxes/{_id(self.sandbox_id)}/pause", json_body=_pause_body(memory)
         )
         self._info = replace(self._info, state=SandboxState.PAUSED)
         self._close_gateway()
 
-    def resume(self, *, timeout: int = 300) -> Sandbox:
+    def resume(self, *, timeout: int = 300, memory: bool | None = None) -> Sandbox:
         """Resume a paused sandbox and replace this handle's previous connect token."""
         payload = self._control.request(
             "POST",
             f"/sandboxes/{_id(self.sandbox_id)}/resume",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body={"timeout": _checked_timeout(timeout), **_memory_body(memory)},
         )
         info, connection = _sandbox_payload(payload)
         self._close_gateway()

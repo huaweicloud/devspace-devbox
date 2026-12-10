@@ -40,11 +40,11 @@ export interface CreateSandboxOptions {
 
 export interface ConnectSandboxOptions {
   timeout?: number;
+  memory?: boolean;
 }
 
 export interface PauseSandboxOptions {
   memory?: boolean;
-  mode?: 'full' | 'filesystem';
 }
 
 export interface ListSandboxesOptions {
@@ -93,7 +93,7 @@ export class Sandboxes {
       'POST',
       `/sandboxes/${identifier(sandboxId)}/connect`,
       {
-        json: { timeout: checkedTimeout(options.timeout ?? 300) },
+        json: { timeout: checkedTimeout(options.timeout ?? 300), ...memoryBody(options.memory) },
       },
     );
     const [info, connection] = sandboxPayload(payload);
@@ -152,6 +152,16 @@ export class Sandboxes {
  * data-plane namespaces; created by {@link Sandboxes} or the static shortcuts.
  */
 
+export function memoryBody(memory?: boolean): { memory?: boolean } {
+  if (memory === undefined) {
+    return {};
+  }
+  if (typeof memory !== 'boolean') {
+    throw new TypeError('memory must be a boolean');
+  }
+  return { memory };
+}
+
 function createBody(template: string, options: CreateSandboxOptions): WireObject {
   if (!template.trim()) {
     throw new TypeError('template must not be blank');
@@ -164,12 +174,32 @@ function createBody(template: string, options: CreateSandboxOptions): WireObject
   };
   if (options.lifecycle) {
     const onTimeout = options.lifecycle.onTimeout ?? 'kill';
+    const snapshot = options.lifecycle.snapshot ?? 'memory';
+    if (snapshot !== 'memory' && snapshot !== 'filesystem') {
+      throw new RangeError("lifecycle.snapshot must be 'memory' or 'filesystem'");
+    }
     if (options.lifecycle.autoResume && onTimeout !== 'pause') {
       throw new RangeError("lifecycle.autoResume requires onTimeout='pause'");
     }
+    if (snapshot === 'filesystem' && onTimeout !== 'pause') {
+      throw new RangeError("lifecycle.snapshot requires onTimeout='pause'");
+    }
+    if (snapshot === 'filesystem' && options.lifecycle.autoResume) {
+      throw new RangeError(
+        'lifecycle.snapshot=filesystem cannot be combined with autoResume ' +
+          '(auto_resume_requires_memory_snapshot)',
+      );
+    }
     body.autoPause = onTimeout === 'pause';
     body.autoResume = { enabled: options.lifecycle.autoResume ?? false };
-    body.lifecycle = { onTimeout, autoResume: options.lifecycle.autoResume ?? false };
+    const lifecycle: WireObject = {
+      onTimeout,
+      autoResume: options.lifecycle.autoResume ?? false,
+    };
+    if (snapshot !== 'memory') {
+      lifecycle.snapshot = snapshot;
+    }
+    body.lifecycle = lifecycle;
   }
   if (options.buildId) {
     body.buildID = options.buildId;

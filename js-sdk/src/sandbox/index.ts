@@ -23,6 +23,7 @@ import {
   controlTransport,
   gatewayHeaders,
   gatewayUrl,
+  memoryBody,
   type SandboxContext,
   Sandboxes,
   sandboxPayload,
@@ -39,7 +40,6 @@ const CONNECT_TOKEN_EXPIRATION_HEADER = 'X-Devbox-Connect-Token-Expiration';
 
 export interface PauseSandboxOptions {
   memory?: boolean;
-  mode?: 'full' | 'filesystem';
 }
 
 export class Sandbox {
@@ -123,6 +123,7 @@ export class Sandbox {
     try {
       return await new Sandboxes(transport, contextFrom(config, true)).connect(sandboxId, {
         timeout: options.timeout,
+        memory: options.memory,
       });
     } catch (error) {
       await transport.close();
@@ -182,21 +183,12 @@ export class Sandbox {
     });
   }
 
-  /** Save memory and disk. Paused sandbox records do not expire in Manager. */
+  /** Save a snapshot. `memory: false` persists only the filesystem; omitted keeps the full memory snapshot. */
   async pause(options: PauseSandboxOptions = {}): Promise<void> {
     this.#ensureUsable();
-    if (options.memory === false || options.mode === 'filesystem') {
-      throw new RangeError('Only full memory snapshots are supported');
-    }
-    if (options.memory !== undefined && typeof options.memory !== 'boolean') {
-      throw new TypeError('memory must be a boolean');
-    }
-    if (options.mode !== undefined && options.mode !== 'full') {
-      throw new RangeError('mode must be full');
-    }
+    const body = memoryBody(options.memory);
     await this.#control.request('POST', `/sandboxes/${identifier(this.sandboxId)}/pause`, {
-      json:
-        options.memory !== undefined || options.mode !== undefined ? { memory: true } : undefined,
+      json: Object.keys(body).length > 0 ? body : undefined,
     });
     this.#info = { ...this.#info, state: SandboxState.Paused };
     await this.#closeGateway();
@@ -209,7 +201,7 @@ export class Sandbox {
       'POST',
       `/sandboxes/${identifier(this.sandboxId)}/resume`,
       {
-        json: { timeout: checkedTimeout(options.timeout ?? 300) },
+        json: { timeout: checkedTimeout(options.timeout ?? 300), ...memoryBody(options.memory) },
       },
     );
     const [info, connection] = sandboxPayload(payload);

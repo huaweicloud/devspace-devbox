@@ -38,18 +38,26 @@ class SandboxLifecycle:
 
     on_timeout: Literal["kill", "pause"] = "kill"
     auto_resume: bool = False
+    snapshot: Literal["memory", "filesystem"] = "memory"
 
     @classmethod
     def from_wire(cls, value: object) -> SandboxLifecycle | None:
-        """Parses a lifecycle payload; returns ``None`` when absent."""
+        """Parses a lifecycle payload; returns ``None`` when absent.
+
+        Older servers omit ``snapshot``; it falls back to ``memory``.
+        """
         if not isinstance(value, Mapping):
             return None
         on_timeout = str(value.get("onTimeout", "kill"))
         if on_timeout not in {"kill", "pause"}:
             raise ProtocolError("DevBox returned an invalid sandbox lifecycle")
+        snapshot = str(value.get("snapshot", "memory"))
+        if snapshot not in {"memory", "filesystem"}:
+            raise ProtocolError("DevBox returned an invalid sandbox lifecycle")
         return cls(
             auto_resume=bool(value.get("autoResume", False)),
             on_timeout=cast(Literal["kill", "pause"], on_timeout),
+            snapshot=cast(Literal["memory", "filesystem"], snapshot),
         )
 
 

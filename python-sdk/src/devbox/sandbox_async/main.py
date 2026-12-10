@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Mapping
 from dataclasses import replace
 from types import TracebackType
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 import httpx
 
@@ -29,6 +29,7 @@ from ..sandbox.sandbox_api import (
     _gateway_url,
     _id,
     _mapping,
+    _memory_body,
     _pause_body,
     _sandbox_payload,
     _token_needs_refresh,
@@ -157,6 +158,7 @@ class AsyncSandbox:
         sandbox_id: str,
         *,
         timeout: int = 300,
+        memory: bool | None = None,
         api_key: str | None = None,
         api_url: str | None = None,
         gateway_url: str | None = None,
@@ -179,7 +181,7 @@ class AsyncSandbox:
                 config.request_timeout,
                 gateway_url=config.gateway_url,
                 owns_control=True,
-            ).connect(sandbox_id, timeout=timeout)
+            ).connect(sandbox_id, timeout=timeout, memory=memory)
         except BaseException:
             await transport.close()
             raise
@@ -216,22 +218,24 @@ class AsyncSandbox:
             json_body={"duration": _checked_timeout(duration)},
         )
 
-    async def pause(
-        self, *, memory: bool | None = None, mode: Literal["full", "filesystem"] | None = None
-    ) -> None:
-        """Save memory and disk; context manager exit still deletes the sandbox."""
+    async def pause(self, *, memory: bool | None = None) -> None:
+        """Save a snapshot; context manager exit still deletes the sandbox.
+
+        ``memory=False`` persists only the filesystem; omitted keeps the full
+        memory snapshot.
+        """
         await self._control.request(
-            "POST", f"/sandboxes/{_id(self.sandbox_id)}/pause", json_body=_pause_body(memory, mode)
+            "POST", f"/sandboxes/{_id(self.sandbox_id)}/pause", json_body=_pause_body(memory)
         )
         self._info = replace(self._info, state=SandboxState.PAUSED)
         await self._close_gateway()
 
-    async def resume(self, *, timeout: int = 300) -> AsyncSandbox:
+    async def resume(self, *, timeout: int = 300, memory: bool | None = None) -> AsyncSandbox:
         """Resume a paused sandbox and replace this handle's previous connect token."""
         payload = await self._control.request(
             "POST",
             f"/sandboxes/{_id(self.sandbox_id)}/resume",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body={"timeout": _checked_timeout(timeout), **_memory_body(memory)},
         )
         info, connection = _sandbox_payload(payload)
         await self._close_gateway()

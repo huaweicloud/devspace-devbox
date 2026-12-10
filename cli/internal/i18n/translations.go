@@ -206,6 +206,18 @@ func initSandboxCommandMessages(msgs *SandboxMessages) {
 		ZH: "--lifecycle.ontimeout %q 无效（支持: pause, kill）",
 		EN: "invalid --lifecycle.ontimeout %q (supported: pause, kill)",
 	}
+	msgs.InvalidSnapshot = Message{
+		ZH: "--lifecycle.snapshot %q 无效（支持: memory, filesystem）",
+		EN: "invalid --lifecycle.snapshot %q (supported: memory, filesystem)",
+	}
+	msgs.SnapshotNeedsPause = Message{
+		ZH: "--lifecycle.snapshot 需要 --lifecycle.ontimeout pause",
+		EN: "--lifecycle.snapshot requires --lifecycle.ontimeout pause",
+	}
+	msgs.SnapshotAutoResume = Message{
+		ZH: "--lifecycle.snapshot filesystem 不能与 --lifecycle.autoresume 同时使用（auto_resume_requires_memory_snapshot）",
+		EN: "--lifecycle.snapshot filesystem cannot be combined with --lifecycle.autoresume (auto_resume_requires_memory_snapshot)",
+	}
 	msgs.MissingDomain = Message{
 		ZH: "沙箱响应未包含 domain",
 		EN: "sandbox response does not include a domain",
@@ -300,6 +312,14 @@ func initSandboxLifecycleMessages(msgs *SandboxMessages) {
 	msgs.Paused = Message{
 		ZH: "沙箱 %s 已被暂停",
 		EN: "sandbox %s has been paused",
+	}
+	msgs.FlagPauseMemory = Message{
+		ZH: "暂停时保存内存快照，--memory=false 只保存文件系统（快照更小更快，恢复时为冷启动）",
+		EN: "save the full memory snapshot on pause; --memory=false keeps only the filesystem (smaller and faster, resumes with a cold start)",
+	}
+	msgs.FlagResumeMemory = Message{
+		ZH: "恢复时要求内存快照，--memory=false 允许仅文件系统快照冷启动恢复",
+		EN: "require a memory snapshot on resume; --memory=false allows a cold start from a filesystem-only snapshot",
 	}
 	msgs.ResumeShort = Message{
 		ZH: "恢复已暂停的沙箱",
@@ -423,6 +443,10 @@ func initSandboxSessionFlagMessages(msgs *SandboxMessages) {
 	msgs.FlagOnTimeout = Message{
 		ZH: "沙箱超时后的动作: pause 或 kill",
 		EN: "action when sandbox timeout is reached: pause or kill",
+	}
+	msgs.FlagSnapshot = Message{
+		ZH: "超时暂停时的快照类型: memory（默认，含内存）或 filesystem（仅文件系统）",
+		EN: "snapshot kind when the sandbox pauses on timeout: memory (default, includes memory) or filesystem (filesystem only)",
 	}
 	msgs.FlagAutoResume = Message{
 		ZH: "启用沙箱自动恢复，需要 --lifecycle.ontimeout pause",

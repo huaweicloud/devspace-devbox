@@ -75,12 +75,14 @@ class Sandboxes:
             owns_sandbox=True,
         )
 
-    def connect(self, sandbox_id: str, *, timeout: int = 300) -> Sandbox:
+    def connect(
+        self, sandbox_id: str, *, timeout: int = 300, memory: bool | None = None
+    ) -> Sandbox:
         """Fetch Gateway credentials, resuming a paused sandbox when needed."""
         payload = self._transport.request(
             "POST",
             f"/sandboxes/{_id(sandbox_id)}/connect",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body={"timeout": _checked_timeout(timeout), **_memory_body(memory)},
         )
         info, connection = _sandbox_payload(payload)
         from devbox.sandbox_sync.main import Sandbox
@@ -177,12 +179,14 @@ class AsyncSandboxes:
             owns_sandbox=True,
         )
 
-    async def connect(self, sandbox_id: str, *, timeout: int = 300) -> AsyncSandbox:
+    async def connect(
+        self, sandbox_id: str, *, timeout: int = 300, memory: bool | None = None
+    ) -> AsyncSandbox:
         """Fetch Gateway credentials, resuming a paused sandbox when needed."""
         payload = await self._transport.request(
             "POST",
             f"/sandboxes/{_id(sandbox_id)}/connect",
-            json_body={"timeout": _checked_timeout(timeout)},
+            json_body={"timeout": _checked_timeout(timeout), **_memory_body(memory)},
         )
         info, connection = _sandbox_payload(payload)
         from devbox.sandbox_async.main import AsyncSandbox
@@ -293,14 +297,26 @@ def _create_body(
     if lifecycle is not None:
         if lifecycle.on_timeout not in {"kill", "pause"}:
             raise ValueError("lifecycle.on_timeout must be 'kill' or 'pause'")
+        if lifecycle.snapshot not in {"memory", "filesystem"}:
+            raise ValueError("lifecycle.snapshot must be 'memory' or 'filesystem'")
         if lifecycle.auto_resume and lifecycle.on_timeout != "pause":
             raise ValueError("lifecycle.auto_resume requires on_timeout='pause'")
+        if lifecycle.snapshot == "filesystem" and lifecycle.on_timeout != "pause":
+            raise ValueError("lifecycle.snapshot requires on_timeout='pause'")
+        if lifecycle.snapshot == "filesystem" and lifecycle.auto_resume:
+            raise ValueError(
+                "lifecycle.snapshot=filesystem cannot be combined with auto_resume "
+                "(auto_resume_requires_memory_snapshot)"
+            )
         body["autoPause"] = lifecycle.on_timeout == "pause"
         body["autoResume"] = {"enabled": lifecycle.auto_resume}
-        body["lifecycle"] = {
+        lifecycle_body: dict[str, object] = {
             "onTimeout": lifecycle.on_timeout,
             "autoResume": lifecycle.auto_resume,
         }
+        if lifecycle.snapshot != "memory":
+            lifecycle_body["snapshot"] = lifecycle.snapshot
+        body["lifecycle"] = lifecycle_body
     if network is not None:
         if not isinstance(network, Mapping) or set(network) - {"allow_public_traffic"}:
             raise ValueError("network only supports allow_public_traffic")
@@ -316,14 +332,20 @@ def _create_body(
     return body
 
 
-def _pause_body(memory: bool | None, mode: str | None) -> dict[str, bool] | None:
-    if memory is False or mode == "filesystem":
-        raise ValueError("Only full memory snapshots are supported")
-    if memory is not None and not isinstance(memory, bool):
+def _pause_body(memory: bool | None) -> dict[str, bool] | None:
+    """Builds the /pause body; omitted memory keeps the server-side full snapshot."""
+    if memory is None:
+        return None
+    return _memory_body(memory)
+
+
+def _memory_body(memory: bool | None) -> dict[str, bool]:
+    """Returns ``{"memory": value}`` or an empty body when memory is omitted."""
+    if memory is None:
+        return {}
+    if not isinstance(memory, bool):
         raise ValueError("memory must be a boolean")
-    if mode is not None and mode != "full":
-        raise ValueError("mode must be full")
-    return {"memory": True} if memory is not None or mode is not None else None
+    return {"memory": memory}
 
 
 def _sandbox_payload(value: object) -> tuple[SandboxInfo, SandboxConnection]:

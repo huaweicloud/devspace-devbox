@@ -62,6 +62,20 @@ type NewSandbox struct {
 	Network    *SandboxNetwork    `json:"network,omitempty"`
 	TemplateID string             `json:"templateID"`
 	Timeout    *int32             `json:"timeout,omitempty"`
+
+	// AutoPause E2B alias for lifecycle.onTimeout=pause.
+	AutoPause *bool `json:"autoPause,omitempty"`
+
+	// AutoResume E2B automatic resume configuration; the object form is the recommended one.
+	AutoResume *SandboxAutoResume `json:"autoResume,omitempty"`
+
+	// AutoPauseMemory E2B alias for lifecycle.snapshot; false means filesystem-only snapshots.
+	AutoPauseMemory *bool `json:"autoPauseMemory,omitempty"`
+}
+
+// SandboxAutoResume is the object form of NewSandbox.autoResume.
+type SandboxAutoResume struct {
+	Enabled bool `json:"enabled"`
 }
 
 type SandboxNetwork struct {
@@ -93,9 +107,31 @@ type Sandbox struct {
 type SandboxLifecycle struct {
 	AutoResume bool                      `json:"autoResume"`
 	OnTimeout  SandboxLifecycleOnTimeout `json:"onTimeout"`
+	// Snapshot is the snapshot kind taken on pause; omitted means memory.
+	Snapshot SandboxLifecycleSnapshot `json:"snapshot,omitempty"`
 }
 
 type SandboxLifecycleOnTimeout string
+
+// SandboxLifecycleSnapshot is the snapshot kind saved when a sandbox pauses.
+type SandboxLifecycleSnapshot string
+
+const (
+	// SnapshotMemory keeps the full memory snapshot; this is the default.
+	SnapshotMemory SandboxLifecycleSnapshot = "memory"
+	// SnapshotFilesystem persists only the filesystem and resumes with a cold start.
+	SnapshotFilesystem SandboxLifecycleSnapshot = "filesystem"
+)
+
+// Valid reports whether e is a supported snapshot kind.
+func (e SandboxLifecycleSnapshot) Valid() bool {
+	switch e {
+	case SnapshotMemory, SnapshotFilesystem:
+		return true
+	default:
+		return false
+	}
+}
 
 type SandboxState string
 
@@ -111,6 +147,13 @@ type Template struct {
 
 type TimeoutOption struct {
 	Timeout *int32 `json:"timeout,omitempty"`
+	// Memory resumes with the memory snapshot when true; omitted adapts to the snapshot kind.
+	Memory *bool `json:"memory,omitempty"`
+}
+
+// PauseOption selects the snapshot kind saved by /pause; omitted memory means a full snapshot.
+type PauseOption struct {
+	Memory *bool `json:"memory,omitempty"`
 }
 
 type SandboxID = string
@@ -146,6 +189,8 @@ type RefreshSandboxJSONBody struct {
 type CreateSandboxJSONRequestBody = NewSandbox
 
 type ConnectSandboxJSONRequestBody = TimeoutOption
+
+type PauseSandboxJSONRequestBody = PauseOption
 
 type RefreshSandboxJSONRequestBody RefreshSandboxJSONBody
 
@@ -234,8 +279,11 @@ type ClientInterface interface {
 	// ConnectSandbox sends POST /sandboxes/{sandboxID}/connect with a JSON body.
 	ConnectSandbox(ctx context.Context, sandboxID SandboxID, body ConnectSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PauseSandbox sends POST /sandboxes/{sandboxID}/pause.
-	PauseSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// PauseSandboxWithBody sends POST /sandboxes/{sandboxID}/pause with a caller-supplied content type.
+	PauseSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PauseSandbox sends POST /sandboxes/{sandboxID}/pause with a JSON body.
+	PauseSandbox(ctx context.Context, sandboxID SandboxID, body PauseSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RefreshSandboxWithBody sends POST /sandboxes/{sandboxID}/refreshes with a caller-supplied content type.
 	RefreshSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -343,8 +391,20 @@ func (c *Client) ConnectSandbox(ctx context.Context, sandboxID SandboxID, body C
 	return c.Client.Do(req)
 }
 
-func (c *Client) PauseSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewPauseSandboxRequest(c.Server, sandboxID)
+func (c *Client) PauseSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseSandboxRequestWithBody(c.Server, sandboxID, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) PauseSandbox(ctx context.Context, sandboxID SandboxID, body PauseSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPauseSandboxRequest(c.Server, sandboxID, body)
 	if err != nil {
 		return nil, err
 	}
@@ -589,7 +649,17 @@ func NewConnectSandboxRequestWithBody(server string, sandboxID SandboxID, conten
 	return req, nil
 }
 
-func NewPauseSandboxRequest(server string, sandboxID SandboxID) (*http.Request, error) {
+func NewPauseSandboxRequest(server string, sandboxID SandboxID, body PauseSandboxJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPauseSandboxRequestWithBody(server, sandboxID, "application/json", bodyReader)
+}
+
+func NewPauseSandboxRequestWithBody(server string, sandboxID SandboxID, contentType string, body io.Reader) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -599,10 +669,12 @@ func NewPauseSandboxRequest(server string, sandboxID SandboxID) (*http.Request, 
 		return nil, err
 	}
 
-	req, err := newOperationRequest(server, http.MethodPost, fmt.Sprintf("/sandboxes/%s/pause", pathParam0), nil)
+	req, err := newOperationRequest(server, http.MethodPost, fmt.Sprintf("/sandboxes/%s/pause", pathParam0), body)
 	if err != nil {
 		return nil, err
 	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -758,8 +830,11 @@ type ClientWithResponsesInterface interface {
 	// ConnectSandboxWithResponse sends POST /sandboxes/{sandboxID}/connect with a JSON body and parses the typed response.
 	ConnectSandboxWithResponse(ctx context.Context, sandboxID SandboxID, body ConnectSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*ConnectSandboxResponse, error)
 
-	// PauseSandboxWithResponse sends POST /sandboxes/{sandboxID}/pause and parses the typed response.
-	PauseSandboxWithResponse(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error)
+	// PauseSandboxWithBodyWithResponse sends POST /sandboxes/{sandboxID}/pause with a caller-supplied content type and parses the response.
+	PauseSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error)
+
+	// PauseSandboxWithResponse sends POST /sandboxes/{sandboxID}/pause with a JSON body and parses the typed response.
+	PauseSandboxWithResponse(ctx context.Context, sandboxID SandboxID, body PauseSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error)
 
 	// RefreshSandboxWithBodyWithResponse sends POST /sandboxes/{sandboxID}/refreshes with a caller-supplied content type and parses the response.
 	RefreshSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RefreshSandboxResponse, error)
@@ -1286,8 +1361,16 @@ func (c *ClientWithResponses) ConnectSandboxWithResponse(ctx context.Context, sa
 	return ParseConnectSandboxResponse(rsp)
 }
 
-func (c *ClientWithResponses) PauseSandboxWithResponse(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error) {
-	rsp, err := c.PauseSandbox(ctx, sandboxID, reqEditors...)
+func (c *ClientWithResponses) PauseSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error) {
+	rsp, err := c.PauseSandboxWithBody(ctx, sandboxID, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePauseSandboxResponse(rsp)
+}
+
+func (c *ClientWithResponses) PauseSandboxWithResponse(ctx context.Context, sandboxID SandboxID, body PauseSandboxJSONRequestBody, reqEditors ...RequestEditorFn) (*PauseSandboxResponse, error) {
+	rsp, err := c.PauseSandbox(ctx, sandboxID, body, reqEditors...)
 	if err != nil {
 		return nil, err
 	}

@@ -73,8 +73,12 @@ func (c *Client) DeleteSandbox(ctx context.Context, sandboxID string) error {
 	return checkStatus(resp.HTTPResponse, resp.Body)
 }
 
-func (c *Client) PauseSandbox(ctx context.Context, sandboxID string) error {
-	resp, err := c.manager.PauseSandboxWithResponse(ctx, sandboxID)
+func (c *Client) PauseSandbox(
+	ctx context.Context,
+	sandboxID string,
+	body manager.PauseSandboxJSONRequestBody,
+) error {
+	resp, err := c.manager.PauseSandboxWithResponse(ctx, sandboxID, body)
 	if err != nil {
 		return err
 	}
