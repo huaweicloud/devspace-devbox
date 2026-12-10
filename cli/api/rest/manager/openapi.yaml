@@ -283,7 +283,7 @@ components:
           default: kill
         autoResume: {type: boolean, default: false}
         snapshot:
-          description: Snapshot kind taken on timeout pause and on explicit pause without memory; filesystem is smaller and faster but resumes with a cold start. Requires onTimeout=pause when set to filesystem, and cannot be combined with autoResume=true.
+          description: Snapshot kind taken on timeout pause; filesystem is smaller and faster but resumes with a cold start. Requires onTimeout=pause when set to filesystem, and cannot be combined with autoResume=true.
           type: string
           enum: [memory, filesystem]
           default: memory
