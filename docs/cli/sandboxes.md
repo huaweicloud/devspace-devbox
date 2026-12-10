@@ -129,6 +129,29 @@ devbox sandbox refresh <sandboxID> -d 300
 | --- | --- |
 | `-d, --duration` | 存活时间延长秒数（10-86400，默认 300） |
 
+## 查看历史资源指标
+
+查看沙箱在管理面存储的历史 CPU、内存和磁盘采样：
+
+```bash
+devbox sandbox metrics <sandboxID>
+devbox sandbox metrics <sandboxID> --start 1765000000 --end 1765003600
+devbox sandbox metrics <sandboxID> --json
+devbox sandbox metrics <sandboxID> --follow --interval 5s
+```
+
+| 参数 | 说明 |
+| --- | --- |
+| `--start` | 起始时间，Unix 秒（含），默认取该沙箱最早的采样 |
+| `--end` | 结束时间，Unix 秒（含），默认取该沙箱最晚的采样 |
+| `--json` | 以 JSON 数组输出采样点 |
+| `--follow` | 持续轮询新的采样点，直到沙箱停止 |
+| `--interval` | `--follow` 时的轮询间隔（默认 `5s`） |
+
+默认输出一行摘要：时间范围、采样点数、CPU 平均/峰值与内存平均/峰值。`--start`/`--end` 必须为非负 Unix 秒且 `start` 不大于 `end`，`--interval` 必须大于 0，否则命令报错。命令别名 `mx`（也可写作 `devbox sbx metrics`）。
+
+`--follow` 在沙箱变为非 running 或返回 404 时正常结束，退出码为 0；参数校验、鉴权或请求失败时退出码为 1。
+
 ## 删除沙箱
 
 删除单个或多个沙箱：

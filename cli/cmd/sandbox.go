@@ -6,7 +6,10 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"time"
@@ -568,6 +571,190 @@ func runSandboxRefresh(cmd *cobra.Command, args []string) error {
 }
 
 var (
+	sandboxMetricsStart    int64
+	sandboxMetricsEnd      int64
+	sandboxMetricsJSON     bool
+	sandboxMetricsFollow   bool
+	sandboxMetricsInterval time.Duration
+)
+
+// GET /sandboxes/{id}/metrics.
+var sandboxMetricsCmd = &cobra.Command{
+	Use:     "metrics <sandboxID>",
+	Aliases: []string{"mx"},
+	Short:   i18n.T(i18n.Msg.Sandbox.MetricsShort),
+	Args:    cobra.ExactArgs(1),
+	RunE:    runError(runSandboxMetrics),
+}
+
+// metricsBounds validates --start/--end and returns the inclusive Unix-second bounds.
+func metricsBounds(cmd *cobra.Command) (*int64, *int64, error) {
+	var start, end *int64
+	if cmd.Flags().Changed("start") {
+		if sandboxMetricsStart < 0 {
+			return nil, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.InvalidMetricsBounds))
+		}
+		start = &sandboxMetricsStart
+	}
+	if cmd.Flags().Changed("end") {
+		if sandboxMetricsEnd < 0 {
+			return nil, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.InvalidMetricsBounds))
+		}
+		end = &sandboxMetricsEnd
+	}
+	if start != nil && end != nil && *start > *end {
+		return nil, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.InvalidMetricsBounds))
+	}
+	return start, end, nil
+}
+
+func runSandboxMetrics(cmd *cobra.Command, args []string) error {
+	if err := helpers.ValidateSandboxID(args[0]); err != nil {
+		return err
+	}
+	if sandboxMetricsInterval <= 0 {
+		return fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.InvalidMetricsInterval))
+	}
+	start, end, err := metricsBounds(cmd)
+	if err != nil {
+		return err
+	}
+	c, err := newClient()
+	if err != nil {
+		return err
+	}
+	points, err := c.GetSandboxMetrics(cmd.Context(), args[0], start, end)
+	if err != nil {
+		return err
+	}
+	if sandboxMetricsFollow {
+		return followSandboxMetrics(cmd, c, args[0], points)
+	}
+	return printSandboxMetrics(cmd, points)
+}
+
+func printSandboxMetrics(cmd *cobra.Command, points []manager.SandboxMetricsPoint) error {
+	if sandboxMetricsJSON {
+		return output.PrintJSON(cmd.OutOrStdout(), points)
+	}
+	if len(points) == 0 {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsEmpty))
+		return nil
+	}
+	var cpuSum, cpuMax float64
+	var memSum, memMax int64
+	for i := range points {
+		point := &points[i]
+		cpuSum += point.CpuUsedPct
+		memSum += point.MemUsed
+		if point.CpuUsedPct > cpuMax {
+			cpuMax = point.CpuUsedPct
+		}
+		if point.MemUsed > memMax {
+			memMax = point.MemUsed
+		}
+	}
+	first, last := points[0].TimestampUnix, points[len(points)-1].TimestampUnix
+	count := len(points)
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsSummary)+"\n",
+		output.FormatTime(time.Unix(first, 0)), output.FormatTime(time.Unix(last, 0)),
+		count, cpuSum/float64(count), cpuMax, memSum/int64(count), memMax)
+	return err
+}
+
+func printMetricsPoints(cmd *cobra.Command, points []manager.SandboxMetricsPoint) error {
+	for i := range points {
+		point := &points[i]
+		if sandboxMetricsJSON {
+			data, err := json.Marshal(point)
+			if err != nil {
+				return err
+			}
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), string(data)); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsFollowPoint)+"\n",
+			output.FormatTime(time.Unix(point.TimestampUnix, 0)), point.CpuUsedPct,
+			point.MemUsed, point.MemTotal); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// followSandboxMetrics polls new samples until the sandbox stops, then returns nil
+// so the CLI exits with code 0.
+func followSandboxMetrics(
+	cmd *cobra.Command, c *client.Client, sandboxID string, initial []manager.SandboxMetricsPoint,
+) error {
+	if err := printMetricsPoints(cmd, initial); err != nil {
+		return err
+	}
+	last := int64(-1)
+	for i := range initial {
+		if initial[i].TimestampUnix > last {
+			last = initial[i].TimestampUnix
+		}
+	}
+	for {
+		sb, err := c.GetSandbox(cmd.Context(), sandboxID)
+		if err != nil {
+			if isNotFound(err) {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsFollowStopped)+"\n", sandboxID)
+				return nil
+			}
+			return err
+		}
+		if sb.State != manager.Running {
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsFollowStopped)+"\n", sandboxID)
+			return nil
+		}
+		if !waitInterval(cmd.Context(), sandboxMetricsInterval) {
+			return nil
+		}
+		var start *int64
+		if last >= 0 {
+			next := last + 1
+			start = &next
+		}
+		points, err := c.GetSandboxMetrics(cmd.Context(), sandboxID, start, nil)
+		if err != nil {
+			if isNotFound(err) {
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsFollowStopped)+"\n", sandboxID)
+				return nil
+			}
+			return err
+		}
+		if err := printMetricsPoints(cmd, points); err != nil {
+			return err
+		}
+		for i := range points {
+			if points[i].TimestampUnix > last {
+				last = points[i].TimestampUnix
+			}
+		}
+	}
+}
+
+func waitInterval(ctx context.Context, interval time.Duration) bool {
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
+func isNotFound(err error) bool {
+	var apiErr *client.APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
+}
+
+var (
 	sandboxExecBackground bool
 	sandboxExecCwd        string
 	sandboxExecEnv        []string
@@ -665,6 +852,7 @@ func init() {
 	registerSandboxKillFlags()
 	registerSandboxSessionFlags()
 	registerSandboxExecFlags()
+	registerSandboxMetricsFlags()
 	sandboxCmd.AddCommand(
 		sandboxCreateCmd,
 		sandboxListCmd,
@@ -676,6 +864,7 @@ func init() {
 		sandboxExecCmd,
 		sandboxTimeoutCmd,
 		sandboxRefreshCmd,
+		sandboxMetricsCmd,
 	)
 }
 
@@ -740,6 +929,19 @@ func registerSandboxSessionFlags() {
 
 	sandboxRefreshCmd.Flags().Int32VarP(&sandboxRefreshDuration, "duration", "d", defaultSandboxTimeout,
 		i18n.T(i18n.Msg.Sandbox.FlagDuration))
+}
+
+func registerSandboxMetricsFlags() {
+	sandboxMetricsCmd.Flags().Int64Var(&sandboxMetricsStart, "start", 0,
+		i18n.T(i18n.Msg.Sandbox.FlagMetricsStart))
+	sandboxMetricsCmd.Flags().Int64Var(&sandboxMetricsEnd, "end", 0,
+		i18n.T(i18n.Msg.Sandbox.FlagMetricsEnd))
+	sandboxMetricsCmd.Flags().BoolVar(&sandboxMetricsJSON, "json", false,
+		i18n.T(i18n.Msg.Sandbox.FlagMetricsJSON))
+	sandboxMetricsCmd.Flags().BoolVar(&sandboxMetricsFollow, "follow", false,
+		i18n.T(i18n.Msg.Sandbox.FlagMetricsFollow))
+	sandboxMetricsCmd.Flags().DurationVar(&sandboxMetricsInterval, "interval", 5*time.Second,
+		i18n.T(i18n.Msg.Sandbox.FlagMetricsInterval))
 }
 
 func registerSandboxExecFlags() {

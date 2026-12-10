@@ -178,6 +178,7 @@ func sandboxMessages() SandboxMessages {
 	initSandboxExecMessages(&msgs)
 	initSandboxSessionFlagMessages(&msgs)
 	initSandboxListFlagMessages(&msgs)
+	initSandboxMetricsMessages(&msgs)
 	return msgs
 }
 
@@ -665,5 +666,56 @@ func outputMessages() OutputMessages {
 			ZH: "表格行有 %d 列，与表头 %d 列不一致",
 			EN: "table row has %d columns, expected %d",
 		},
+	}
+}
+
+func initSandboxMetricsMessages(msgs *SandboxMessages) {
+	msgs.MetricsShort = Message{
+		ZH: "查看沙箱历史资源指标",
+		EN: "show historical resource metrics for a sandbox",
+	}
+	msgs.FlagMetricsStart = Message{
+		ZH: "起始时间（Unix 秒，含，默认取首个采样点）",
+		EN: "inclusive start time in Unix seconds (default: first stored sample)",
+	}
+	msgs.FlagMetricsEnd = Message{
+		ZH: "结束时间（Unix 秒，含，默认取最后一个采样点）",
+		EN: "inclusive end time in Unix seconds (default: last stored sample)",
+	}
+	msgs.FlagMetricsJSON = Message{
+		ZH: "以 JSON 数组输出采样点",
+		EN: "print the sample points as a JSON array",
+	}
+	msgs.FlagMetricsFollow = Message{
+		ZH: "持续轮询新的采样点，直到沙箱停止",
+		EN: "keep polling for new sample points until the sandbox stops",
+	}
+	msgs.FlagMetricsInterval = Message{
+		ZH: "轮询间隔，--follow 时生效",
+		EN: "polling interval used with --follow",
+	}
+	msgs.MetricsEmpty = Message{
+		ZH: "该时间范围内没有指标采样点",
+		EN: "no metric samples in the requested range",
+	}
+	msgs.InvalidMetricsBounds = Message{
+		ZH: "时间范围无效：start 必须不大于 end，且均为非负 Unix 秒",
+		EN: "invalid time range: start must be <= end and both must be non-negative Unix seconds",
+	}
+	msgs.InvalidMetricsInterval = Message{
+		ZH: "--interval 必须大于 0",
+		EN: "--interval must be greater than 0",
+	}
+	msgs.MetricsSummary = Message{
+		ZH: "%s ~ %s，%d 个采样点，CPU 平均 %.1f%% 峰值 %.1f%%，内存平均 %d B 峰值 %d B",
+		EN: "%s ~ %s, %d samples, CPU avg %.1f pct, peak %.1f pct, memory avg %d B peak %d B",
+	}
+	msgs.MetricsFollowPoint = Message{
+		ZH: "%s cpu=%.1f%% mem=%d/%d",
+		EN: "%s cpu=%.1f%% mem=%d/%d",
+	}
+	msgs.MetricsFollowStopped = Message{
+		ZH: "沙箱 %s 已停止，结束跟踪",
+		EN: "sandbox %s stopped; finishing follow",
 	}
 }

@@ -10,7 +10,14 @@ from typing import TYPE_CHECKING, Any, Literal
 from ..api.client._transport import AsyncTransport, SyncTransport
 from ..connection_config import ConnectionConfig
 from ..errors import ProtocolError
-from ..models import Page, SandboxConnection, SandboxInfo, SandboxLifecycle, SandboxState
+from ..models import (
+    Page,
+    SandboxConnection,
+    SandboxInfo,
+    SandboxLifecycle,
+    SandboxMetricsPoint,
+    SandboxState,
+)
 
 if TYPE_CHECKING:
     from ..sandbox_async.main import AsyncSandbox
@@ -371,6 +378,27 @@ def _list_params(
             raise ValueError("order must be asc or desc")
         params["order"] = order
     return params
+
+
+def _metrics_params(start: int | None, end: int | None) -> dict[str, int]:
+    """Validates the optional Unix-second bounds and builds the query params."""
+    for name, value in (("start", start), ("end", end)):
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 0
+        ):
+            raise ValueError(f"{name} must be a non-negative integer Unix timestamp")
+    if start is not None and end is not None and start > end:
+        raise ValueError("start must be less than or equal to end")
+    params: dict[str, int] = {}
+    if start is not None:
+        params["start"] = start
+    if end is not None:
+        params["end"] = end
+    return params
+
+
+def _metrics_points(value: object) -> tuple[SandboxMetricsPoint, ...]:
+    return tuple(SandboxMetricsPoint.from_wire(item) for item in _items(value))
 
 
 def _items(value: object) -> tuple[Mapping[str, Any], ...]:

@@ -37,6 +37,7 @@ __all__ = [
     "Sandbox",
     "SandboxInfo",
     "SandboxLifecycle",
+    "SandboxMetricsPoint",
     "SandboxState",
     "ServiceUnavailableError",
     "TemplateInfo",
@@ -74,6 +75,7 @@ from .models import (
     PtySize,
     SandboxInfo,
     SandboxLifecycle,
+    SandboxMetricsPoint,
     SandboxState,
     TemplateInfo,
 )

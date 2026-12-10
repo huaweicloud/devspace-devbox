@@ -56,6 +56,10 @@ devbox sbx to <sandboxID> -t 600                    # 设置沙箱 TTL
 devbox sbx rf <sandboxID> -d 300                    # 延长沙箱存活时间
 devbox sbx ex <sandboxID> <command...>              # 执行一次性命令
 devbox sbx ex <sandboxID> <command> -b              # 后台执行，打印 PID
+devbox sbx metrics <sandboxID>                      # 查看沙箱历史资源指标（单行摘要）
+devbox sbx mx <sandboxID> --json                    # 别名 mx，JSON 数组输出采样点
+devbox sbx mx <sandboxID> --start 1765000000 --end 1765003600
+devbox sbx mx <sandboxID> --follow --interval 5s    # 持续轮询新采样点，沙箱停止后退出
 ```
 
 说明：
@@ -63,6 +67,7 @@ devbox sbx ex <sandboxID> <command> -b              # 后台执行，打印 PID
 - `create`/`connect` 的 `-e` 都是终端会话的环境变量（对齐 e2b：不持久化到沙箱，`exit` 后消失）
 - `-t/-d` 非必传：不传用默认值 300，传了做范围校验（10-86400 秒，显式 0 报错）
 - sandboxID 必须为 36 位小写字母、数字和中划线
+- `metrics`（别名 `mx`）查询管理面历史资源指标：`--start`/`--end` 为含端点 Unix 秒（可省略），`--json` 输出 JSON 数组，`--follow` 按 `--interval`（默认 5s）持续轮询直到沙箱停止
 
 ### 模板
 

@@ -19,7 +19,7 @@ export {
   ServiceUnavailableError,
   ValidationError,
 } from './errors.js';
-export type { EnvdHealth, EnvdMetrics, OomKill } from './models.js';
+export type { EnvdHealth, EnvdMetrics, OomKill, SandboxMetricsPoint } from './models.js';
 export {
   type CommandResult,
   type FileInfo,
@@ -48,5 +48,6 @@ export {
   type ListSandboxesOptions,
   type PauseSandboxOptions,
   Sandbox,
+  type SandboxMetricsOptions,
 } from './sandbox/index.js';
 export { VERSION } from './version.js';

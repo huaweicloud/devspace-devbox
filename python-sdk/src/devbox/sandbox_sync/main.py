@@ -13,7 +13,13 @@ import httpx
 from ..api.client._transport import SyncTransport
 from ..connection_config import gateway_verify_tls
 from ..errors import ConflictError, NotFoundError, ProtocolError
-from ..models import SandboxConnection, SandboxInfo, SandboxLifecycle, SandboxState
+from ..models import (
+    SandboxConnection,
+    SandboxInfo,
+    SandboxLifecycle,
+    SandboxMetricsPoint,
+    SandboxState,
+)
 from ..sandbox.commands.main import Commands
 from ..sandbox.commands.pty import Pty
 from ..sandbox.envd_api import Envd
@@ -28,6 +34,8 @@ from ..sandbox.sandbox_api import (
     _gateway_url,
     _id,
     _mapping,
+    _metrics_params,
+    _metrics_points,
     _pause_body,
     _sandbox_payload,
     _sync_control,
@@ -204,6 +212,21 @@ class Sandbox:
             self._info = replace(self._info, state=SandboxState.STOPPED)
             return False
 
+    def get_metrics(
+        self, start: int | None = None, end: int | None = None
+    ) -> tuple[SandboxMetricsPoint, ...]:
+        """Return historical resource samples from the Manager metrics API.
+
+        ``start`` and ``end`` are inclusive Unix seconds; omitted bounds use the
+        first and last samples stored for this sandbox.
+        """
+        payload = self._control.request(
+            "GET",
+            f"/sandboxes/{_id(self.sandbox_id)}/metrics",
+            params=_metrics_params(start, end),
+        )
+        return _metrics_points(payload)
+
     def set_timeout(self, timeout: int) -> None:
         """Set the remaining sandbox lifetime in seconds."""
         self._control.request(
@@ -282,6 +305,7 @@ class Sandbox:
                 timeout=self._request_timeout,
                 verify=gateway_verify_tls(),
                 response_hook=self._handle_refreshed_connect_token,
+                probe_data_plane=True,
             )
         return self._gateway
 
