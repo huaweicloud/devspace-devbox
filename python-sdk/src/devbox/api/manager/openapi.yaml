@@ -137,9 +137,15 @@ paths:
       - {$ref: "#/components/parameters/SandboxID"}
     post:
       operationId: pauseSandbox
+      description: Saves a snapshot before pausing. memory=false keeps only the filesystem and flushes it to disk before returning 204; omitting memory keeps the default full memory snapshot.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PauseOption"}
       responses:
         "426": {$ref: "#/components/responses/UpgradeRequired"}
-        "204": {description: Paused}
+        "204": {description: Paused; the snapshot is durable and can be resumed}
         "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Conflict"}
   /sandboxes/{sandboxID}/resume:
@@ -265,7 +271,7 @@ components:
       type: object
       required: [error, message]
       properties:
-        error: {type: string}
+        error: {type: string, description: Machine-readable code, e.g. auto_resume_requires_memory_snapshot or memory_snapshot_required.}
         message: {type: string}
     SandboxState:
       type: string
@@ -279,6 +285,11 @@ components:
           enum: [kill, pause]
           default: kill
         autoResume: {type: boolean, default: false}
+        snapshot:
+          description: Snapshot kind taken on timeout pause and on explicit pause without memory; filesystem is smaller and faster but resumes with a cold start. Requires onTimeout=pause when set to filesystem, and cannot be combined with autoResume=true.
+          type: string
+          enum: [memory, filesystem]
+          default: memory
     NewSandbox:
       type: object
       required: [templateID]
@@ -302,7 +313,7 @@ components:
               required: [enabled]
               properties:
                 enabled: {type: boolean}
-        autoPauseMemory: {type: boolean, enum: [true], description: Only full memory snapshots are supported.}
+        autoPauseMemory: {type: boolean, default: true, description: E2B alias for lifecycle.snapshot; false means filesystem-only snapshots and must agree with lifecycle.snapshot when both are sent.}
         allow_internet_access: {type: boolean, enum: [true]}
         network:
           type: object
@@ -313,8 +324,18 @@ components:
       type: object
       properties:
         timeout: {type: integer, format: int32, minimum: 10, maximum: 86400}
-        memory: {type: boolean, enum: [true]}
+        memory:
+          type: boolean
+          default: true
+          description: Resume with the memory snapshot when true. Omitted adapts to the snapshot kind; false accepts a cold start and is the only way to resume a filesystem-only snapshot.
         resume: {type: boolean, default: true, description: Connect only; false refuses to wake a paused sandbox.}
+    PauseOption:
+      type: object
+      properties:
+        memory:
+          type: boolean
+          default: true
+          description: Save the full memory snapshot when true. false persists only the filesystem and produces a smaller, faster snapshot that resumes with a cold start.
     SandboxMetricsPoint:
       type: object
       required: [timestamp, timestampUnix, cpuCount, cpuUsedPct, memTotal, memUsed, memCache, diskTotal, diskUsed, cpuPossible, cpuTarget, cpuTargetAttempts, cpuWritePendingMs, envdVersion]
@@ -387,7 +408,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     BadRequest:
-      description: Invalid request
+      description: Invalid request; auto_resume_requires_memory_snapshot when lifecycle.snapshot=filesystem is combined with autoResume=true
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
@@ -412,7 +433,7 @@ components:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
     Conflict:
-      description: Sandbox state conflict
+      description: Sandbox state conflict; memory_snapshot_required when memory=true is requested to resume a filesystem-only snapshot
       content:
         application/json:
           schema: {$ref: "#/components/schemas/Error"}
