@@ -13,7 +13,13 @@ import httpx
 from ..api.client._transport import AsyncTransport
 from ..connection_config import gateway_verify_tls
 from ..errors import ConflictError, NotFoundError, ProtocolError
-from ..models import SandboxConnection, SandboxInfo, SandboxLifecycle, SandboxState
+from ..models import (
+    SandboxConnection,
+    SandboxInfo,
+    SandboxLifecycle,
+    SandboxMetricsPoint,
+    SandboxState,
+)
 from ..sandbox.commands.main import AsyncCommands
 from ..sandbox.commands.pty import AsyncPty
 from ..sandbox.envd_api import AsyncEnvd
@@ -29,6 +35,8 @@ from ..sandbox.sandbox_api import (
     _gateway_url,
     _id,
     _mapping,
+    _metrics_params,
+    _metrics_points,
     _pause_body,
     _sandbox_payload,
     _token_needs_refresh,
@@ -200,6 +208,21 @@ class AsyncSandbox:
             self._info = replace(self._info, state=SandboxState.STOPPED)
             return False
 
+    async def get_metrics(
+        self, start: int | None = None, end: int | None = None
+    ) -> tuple[SandboxMetricsPoint, ...]:
+        """Return historical resource samples from the Manager metrics API.
+
+        ``start`` and ``end`` are inclusive Unix seconds; omitted bounds use the
+        first and last samples stored for this sandbox.
+        """
+        payload = await self._control.request(
+            "GET",
+            f"/sandboxes/{_id(self.sandbox_id)}/metrics",
+            params=_metrics_params(start, end),
+        )
+        return _metrics_points(payload)
+
     async def set_timeout(self, timeout: int) -> None:
         """Set the sandbox time-to-live in seconds from now."""
         await self._control.request(
@@ -276,6 +299,7 @@ class AsyncSandbox:
                 timeout=self._request_timeout,
                 verify=gateway_verify_tls(),
                 response_hook=self._handle_refreshed_connect_token,
+                probe_data_plane=True,
             )
         return self._gateway
 

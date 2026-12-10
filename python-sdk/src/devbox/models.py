@@ -274,6 +274,50 @@ class EnvdMetrics:
 
 
 @dataclass(frozen=True, slots=True)
+class SandboxMetricsPoint:
+    """One historical resource sample returned by the Manager metrics API."""
+
+    timestamp: datetime
+    timestamp_unix: int
+    cpu_count: int
+    cpu_used_pct: float
+    mem_total: int
+    mem_used: int
+    mem_cache: int
+    disk_total: int
+    disk_used: int
+    cpu_possible: int
+    cpu_target: int
+    cpu_target_attempts: int
+    cpu_write_pending_ms: int
+    envd_version: str
+
+    @classmethod
+    def from_wire(cls, value: Mapping[str, Any]) -> SandboxMetricsPoint:
+        timestamp = parse_optional_datetime(_pick(value, "timestamp"))
+        if timestamp is None:
+            raise ProtocolError("DevBox metrics response field is missing: timestamp")
+        return cls(
+            timestamp=timestamp,
+            timestamp_unix=_integer(_pick(value, "timestampUnix", "timestamp_unix")),
+            cpu_count=_integer(_pick(value, "cpuCount", "cpu_count")),
+            cpu_used_pct=_number(_pick(value, "cpuUsedPct", "cpu_used_pct")),
+            mem_total=_integer(_pick(value, "memTotal", "mem_total")),
+            mem_used=_integer(_pick(value, "memUsed", "mem_used")),
+            mem_cache=_integer(_pick(value, "memCache", "mem_cache")),
+            disk_total=_integer(_pick(value, "diskTotal", "disk_total")),
+            disk_used=_integer(_pick(value, "diskUsed", "disk_used")),
+            cpu_possible=_integer(_pick(value, "cpuPossible", "cpu_possible")),
+            cpu_target=_integer(_pick(value, "cpuTarget", "cpu_target")),
+            cpu_target_attempts=_integer(_pick(value, "cpuTargetAttempts", "cpu_target_attempts")),
+            cpu_write_pending_ms=_integer(
+                _pick(value, "cpuWritePendingMs", "cpu_write_pending_ms")
+            ),
+            envd_version=str(_pick(value, "envdVersion", "envd_version")),
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class FileInfo:
     """Metadata of a file or directory in the sandbox."""
 

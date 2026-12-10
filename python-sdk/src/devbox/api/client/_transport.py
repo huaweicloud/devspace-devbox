@@ -17,7 +17,13 @@ from typing import Any
 import httpx
 
 from ..._version import __version__
-from ...errors import ProtocolError, raise_connect_error, raise_for_response, transport_error
+from ...errors import (
+    DevBoxError,
+    ProtocolError,
+    raise_connect_error,
+    raise_for_response,
+    transport_error,
+)
 
 _CONNECT_RETRY_DELAYS = (0.1, 0.2)
 # Total wall-clock budget for the connection-retry loop: without it, three
@@ -30,6 +36,15 @@ _CONNECT_HEADERS = {
 }
 QueryParams = Mapping[str, str | int | float | bool | None]
 RequestContent = bytes | Iterator[bytes] | AsyncIterator[bytes]
+_PROBE_TIMEOUT_SECONDS = 5.0
+_PROBE_DELETED = "；沙箱已删除或已停止，重试无用"  # noqa: RUF001
+_PROBE_ALIVE = "；沙箱存活，瞬时问题（端口或代理）"  # noqa: RUF001
+_PROBE_UNREACHABLE = "；沙箱不可达，网络问题或 envd 未就绪"  # noqa: RUF001
+
+
+def _append_probe_message(error: DevBoxError, diagnosis: str) -> None:
+    if diagnosis not in error.message:
+        error.message = error.message + diagnosis
 
 
 def _retry_delay(attempt: int) -> float:
@@ -49,10 +64,12 @@ class SyncTransport:
         verify: bool = True,
         response_hook: Callable[[httpx.Response], None] | None = None,
         connect_timeout: float | None = None,
+        probe_data_plane: bool = False,
     ) -> None:
         request_headers = {"User-Agent": f"devbox-python-sdk/{__version__}", **headers}
         connect = 5.0 if connect_timeout is None else connect_timeout
         event_hooks = {"response": [response_hook]} if response_hook else None
+        self._probe_data_plane_enabled = probe_data_plane
         # Per-phase timeout: connect fails fast (httpx default 5s when None) so a
         # black-holed endpoint surfaces in seconds; read/write/pool keep the budget.
         self._client = httpx.Client(
@@ -196,9 +213,31 @@ class SyncTransport:
                 decoder.finish()
         except Exception as error:
             mapped = transport_error(error)
+            self._probe_data_plane(mapped)
             if mapped is error:
                 raise
             raise mapped from error
+
+    def _probe_data_plane(self, error: Exception) -> None:
+        """Classifies a data-plane failure by probing EnvD /health once.
+
+        Only the error message is enriched; the type and status code are kept.
+        """
+        if not self._probe_data_plane_enabled or not isinstance(error, DevBoxError):
+            return
+        try:
+            response = self._client.request(
+                "GET", "/health", timeout=httpx.Timeout(_PROBE_TIMEOUT_SECONDS)
+            )
+        except Exception:
+            _append_probe_message(error, _PROBE_UNREACHABLE)
+            return
+        if response.status_code == 404:
+            _append_probe_message(error, _PROBE_DELETED)
+        elif response.is_success:
+            _append_probe_message(error, _PROBE_ALIVE)
+        else:
+            _append_probe_message(error, _PROBE_UNREACHABLE)
 
     def close(self) -> None:
         self._client.close()
@@ -244,6 +283,7 @@ class SyncTransport:
                     time.sleep(_retry_delay(attempt))
                     continue
                 mapped = transport_error(error)
+                self._probe_data_plane(mapped)
                 if mapped is error:
                     raise
                 raise mapped from error
@@ -261,9 +301,11 @@ class AsyncTransport:
         verify: bool = True,
         response_hook: Callable[[httpx.Response], None] | None = None,
         connect_timeout: float | None = None,
+        probe_data_plane: bool = False,
     ) -> None:
         request_headers = {"User-Agent": f"devbox-python-sdk/{__version__}", **headers}
         event_hooks = None
+        self._probe_data_plane_enabled = probe_data_plane
         if response_hook:
 
             async def invoke_response_hook(response: httpx.Response) -> None:
@@ -419,9 +461,31 @@ class AsyncTransport:
                     yield event
         except Exception as error:
             mapped = transport_error(error)
+            await self._probe_data_plane(mapped)
             if mapped is error:
                 raise
             raise mapped from error
+
+    async def _probe_data_plane(self, error: Exception) -> None:
+        """Classifies a data-plane failure by probing EnvD /health once.
+
+        Only the error message is enriched; the type and status code are kept.
+        """
+        if not self._probe_data_plane_enabled or not isinstance(error, DevBoxError):
+            return
+        try:
+            response = await self._client.request(
+                "GET", "/health", timeout=httpx.Timeout(_PROBE_TIMEOUT_SECONDS)
+            )
+        except Exception:
+            _append_probe_message(error, _PROBE_UNREACHABLE)
+            return
+        if response.status_code == 404:
+            _append_probe_message(error, _PROBE_DELETED)
+        elif response.is_success:
+            _append_probe_message(error, _PROBE_ALIVE)
+        else:
+            _append_probe_message(error, _PROBE_UNREACHABLE)
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -467,6 +531,7 @@ class AsyncTransport:
                     await asyncio.sleep(_retry_delay(attempt))
                     continue
                 mapped = transport_error(error)
+                await self._probe_data_plane(mapped)
                 if mapped is error:
                     raise
                 raise mapped from error
