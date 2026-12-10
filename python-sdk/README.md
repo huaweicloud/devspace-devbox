@@ -88,6 +88,7 @@ with Sandbox.create("default", timeout=300) as sandbox:
 | `sandbox.pty` | `start`、`connect`、`resize` | 交互式终端 |
 | `sandbox.git` | `clone`、`status`、`checkout`、`add`、`commit`、`pull`、`push`、`set_config` | Git 工作流 |
 | `sandbox.envd` | `get_metrics`、`get_envs`、`health` | EnvD 实时指标、环境变量与健康检查 |
+| `Sandbox` | `get_metrics` | 管理面历史资源指标（`start`、`end` 为含端点 Unix 秒，可省略） |
 
 沙箱生命周期、命令和 Git 操作中的 `timeout`、`duration` 均以秒为单位。
 Manager 请求默认等待 150 秒，数据面普通 HTTP 请求默认等待 30 秒；显式设置 `request_timeout` 时，两者都使用指定值。命令执行/重连默认 `timeout=60`，
@@ -191,6 +192,14 @@ print(health.envd_version, metrics.cpu_used_pct, envs["DEVBOX_ID"])
 内存总量/使用量/缓存、磁盘总量/使用量。
 `get_envs()` 返回 EnvD 当前合并后的环境变量。`health()` 直接探测数据面，成功时返回
 `X-Envd-Version`；这些接口与 Manager 的 `get_info()`/`is_running()` 不同，不会查询管理面状态。
+
+`sandbox.envd.get_metrics()` 是数据面实时单点采样（无参数）；`sandbox.get_metrics(start=None, end=None)`
+查询管理面存储的历史曲线，返回 `SandboxMetricsPoint` 元组（含 `timestamp`、`timestamp_unix`、
+`cpu_used_pct`、`mem_used`、`disk_used` 等）。`start`/`end` 为含端点 Unix 秒，省略时分别取该沙箱
+最早与最晚的采样；客户端拒绝负值及 `start > end`。历史查询走管理面，不发起数据面请求。
+数据面请求失败时，SDK 会额外探测一次 EnvD `/health`，仅在异常 `message` 末尾追加
+「沙箱已删除或已停止」「沙箱存活、瞬时问题」「沙箱不可达」三分类提示，不改变异常类型与状态码；
+探测本身失败会被吞掉，控制面请求不触发该探针。
 
 ## 管理多个沙箱
 

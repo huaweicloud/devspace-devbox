@@ -86,6 +86,7 @@ try {
 | `sandbox.pty` | `start`、`connect`、`resize` | 交互式终端 |
 | `sandbox.git` | `clone`、`status`、`checkout`、`add`、`commit`、`pull`、`push`、`setConfig` | Git 工作流 |
 | `sandbox.envd` | `getMetrics`、`getEnvs`、`health` | EnvD 实时指标、环境变量与健康检查 |
+| `Sandbox` | `getMetrics` | 管理面历史资源指标（`{ start, end }` 为含端点 Unix 秒，可省略） |
 
 沙箱生命周期的 `timeout`、`duration` 以秒为单位；命令、Git 和请求配置中的
 `timeoutMs`、`requestTimeoutMs` 以毫秒为单位。
@@ -186,6 +187,14 @@ console.log(health.envdVersion, metrics.cpuUsedPct, envs.DEVBOX_ID);
 内存总量/使用量/缓存、磁盘总量/使用量。
 `getEnvs()` 返回 EnvD 当前合并后的环境变量。`health()` 直接探测数据面，成功时返回
 `X-Envd-Version`；这些接口与 Manager 的 `getInfo()`/`isRunning()` 不同，不会查询管理面状态。
+
+`sandbox.envd.getMetrics()` 是数据面实时单点采样（无参数）；`sandbox.getMetrics({ start, end })`
+查询管理面存储的历史曲线，返回 `SandboxMetricsPoint[]`（含 `timestamp`、`timestampUnix`、
+`cpuUsedPct`、`memUsed`、`diskUsed` 等）。`start`/`end` 为含端点 Unix 秒，省略时分别取该沙箱
+最早与最晚的采样；客户端抛出 `RangeError` 拒绝负值及 `start > end`。历史查询走管理面，不发起数据面请求。
+数据面请求失败时，SDK 会额外探测一次 EnvD `/health`，仅在异常 `message` 末尾追加
+「沙箱已删除或已停止」「沙箱存活、瞬时问题」「沙箱不可达」三分类提示，不改变异常类型与状态码；
+探测本身失败会被吞掉，控制面请求不触发该探针。
 
 ## 管理多个沙箱
 

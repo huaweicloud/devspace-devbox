@@ -27,6 +27,7 @@
 | `client.sandboxes.list()` | `template`、`states`、`metadata`、`started_after` / `startedAfter`、`order`、`limit`、`next_token` / `nextToken` | 返回 `Page<SandboxInfo>`，包含列表和分页信息 |
 | `sandbox.get_info()` / `getInfo()` | 无 | 查询最新 `SandboxInfo`；`sandbox.info` 为本地已获取的信息 |
 | `sandbox.is_running()` / `isRunning()` | 无 | 返回是否处于运行状态；不存在时返回 false |
+| `sandbox.get_metrics()` / `getMetrics()` | `start`、`end`（含端点 Unix 秒，可省略） | 查询管理面历史资源采样，返回 `SandboxMetricsPoint` 列表 |
 | `sandbox.set_timeout()` / `setTimeout()` | `timeout` | 从现在起重设剩余存活秒数，可延长或缩短 |
 | `sandbox.refresh()` | `duration=300` | 保证至少剩余指定秒数，不缩短现有期限 |
 | `sandbox.pause()` | 无 | 保存状态并暂停，等待完成后返回 |
@@ -138,9 +139,18 @@ Python 回调为 `on_stdout`、`on_stderr`，JS 为 `onStdout`、`onStderr`。�
 
 通过句柄输入、读取输出、发送信号和断开连接。终端输出可能包含 ANSI 控制序列。见[交互式终端](../guide/terminal-and-git.md)。
 
-## 实时指标
+## 指标
 
-Python `sandbox.envd.get_metrics()` 或 JS `await sandbox.envd.getMetrics()` 返回一次 CPU、内存和磁盘采样。
+SDK 有两类指标来源，注意区分：
+
+| 入口 | 语义 | 返回 |
+| --- | --- | --- |
+| Python `sandbox.envd.get_metrics()` / JS `await sandbox.envd.getMetrics()` | 数据面实时单点采样，无参数 | 一次 CPU、内存和磁盘用量 |
+| Python `sandbox.get_metrics(start=None, end=None)` / JS `sandbox.getMetrics({ start, end })` | 管理面历史曲线 | `SandboxMetricsPoint` 列表，含 `timestamp`、`timestampUnix`、`cpuUsedPct`、`memUsed`、`diskUsed` 等 |
+
+历史查询的 `start`/`end` 为含端点 Unix 秒，省略时分别取该沙箱最早与最晚的采样；客户端拒绝负值以及 `start > end`（Python 抛 `ValueError`，JS 抛 `RangeError`）。历史查询走管理面 `GET /sandboxes/{id}/metrics`，不发起数据面请求。
+
+数据面请求失败时，SDK 会额外探测一次 EnvD `/health`：仅在异常 `message` 末尾追加「沙箱已删除或已停止」「沙箱存活、瞬时问题（端口或代理）」「沙箱不可达（网络问题或 envd 未就绪）」三分类提示，不改变异常类型与 HTTP 状态码；探测本身失败会被吞掉，控制面请求不触发该探针。
 
 ## Git
 
