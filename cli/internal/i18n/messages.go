@@ -58,6 +58,9 @@ type SandboxMessages struct {
 	InvalidEnv          Message
 	AutoResumeRequires  Message
 	InvalidOnTimeout    Message
+	InvalidSnapshot     Message
+	SnapshotNeedsPause  Message
+	SnapshotAutoResume  Message
 	MissingDomain       Message
 	MissingConnectToken Message
 	ConnectingTo        Message
@@ -106,7 +109,10 @@ type SandboxMessages struct {
 	FlagEnvSession      Message
 	FlagBuildID         Message
 	FlagOnTimeout       Message
+	FlagSnapshot        Message
 	FlagAutoResume      Message
+	FlagPauseMemory     Message
+	FlagResumeMemory    Message
 	FlagNetworkPublic   Message
 	FlagDetach          Message
 	FlagCwd             Message

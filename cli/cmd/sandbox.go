@@ -34,6 +34,7 @@ var (
 	sandboxCreateEnv                []string
 	sandboxCreateBuildID            string
 	sandboxCreateOnTimeout          string
+	sandboxCreateSnapshot           string
 	sandboxCreateAutoResume         bool
 	sandboxCreateNetworkAllowPublic bool
 	sandboxCreateDetach             bool
@@ -72,17 +73,40 @@ func buildCreateRequest(cmd *cobra.Command, templateID string) (manager.NewSandb
 	if err != nil {
 		return req, nil, fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidEnv), err)
 	}
-	if cmd.Flags().Changed("lifecycle.ontimeout") {
-		ot := manager.SandboxLifecycleOnTimeout(sandboxCreateOnTimeout)
-		if !ot.Valid() {
-			return req, nil, fmt.Errorf(i18n.T(i18n.Msg.Sandbox.InvalidOnTimeout), sandboxCreateOnTimeout)
+	if cmd.Flags().Changed("lifecycle.ontimeout") ||
+		cmd.Flags().Changed("lifecycle.autoresume") ||
+		cmd.Flags().Changed("lifecycle.snapshot") {
+		ot := manager.Kill
+		if cmd.Flags().Changed("lifecycle.ontimeout") {
+			ot = manager.SandboxLifecycleOnTimeout(sandboxCreateOnTimeout)
+			if !ot.Valid() {
+				return req, nil, fmt.Errorf(
+					i18n.T(i18n.Msg.Sandbox.InvalidOnTimeout), sandboxCreateOnTimeout)
+			}
 		}
-		if sandboxCreateAutoResume && sandboxCreateOnTimeout != string(manager.Pause) {
+		if sandboxCreateAutoResume && ot != manager.Pause {
 			return req, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.AutoResumeRequires))
 		}
-		req.Lifecycle = &manager.SandboxLifecycle{OnTimeout: ot, AutoResume: sandboxCreateAutoResume}
-	} else if cmd.Flags().Changed("lifecycle.autoresume") {
-		return req, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.AutoResumeRequires))
+		snapshot := manager.SandboxLifecycleSnapshot("")
+		if cmd.Flags().Changed("lifecycle.snapshot") {
+			snapshot = manager.SandboxLifecycleSnapshot(sandboxCreateSnapshot)
+			if !snapshot.Valid() {
+				return req, nil, fmt.Errorf(
+					i18n.T(i18n.Msg.Sandbox.InvalidSnapshot), sandboxCreateSnapshot)
+			}
+			if ot != manager.Pause {
+				return req, nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Sandbox.SnapshotNeedsPause))
+			}
+			if snapshot == manager.SnapshotFilesystem && sandboxCreateAutoResume {
+				return req, nil, fmt.Errorf(
+					"%s", i18n.T(i18n.Msg.Sandbox.SnapshotAutoResume))
+			}
+		}
+		req.Lifecycle = &manager.SandboxLifecycle{
+			OnTimeout:  ot,
+			AutoResume: sandboxCreateAutoResume,
+			Snapshot:   snapshot,
+		}
 	}
 
 	// Omitted unless the flag is passed, so the server-side default applies.
@@ -375,7 +399,11 @@ func runSandboxKill(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-var sandboxResumeTimeout int32
+var (
+	sandboxResumeTimeout int32
+	sandboxResumeMemory  bool
+	sandboxPauseMemory   bool
+)
 
 // POST /sandboxes/{id}/pause.
 var sandboxPauseCmd = &cobra.Command{
@@ -394,7 +422,12 @@ func runSandboxPause(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := c.PauseSandbox(cmd.Context(), args[0]); err != nil {
+	opt := manager.PauseOption{}
+	if cmd.Flags().Changed("memory") {
+		// Only send memory when the flag is explicit; the server default stays untouched.
+		opt.Memory = new(sandboxPauseMemory)
+	}
+	if err := c.PauseSandbox(cmd.Context(), args[0], opt); err != nil {
 		return err
 	}
 	_, _ = fmt.Fprintf(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.Paused)+"\n", args[0])
@@ -441,6 +474,9 @@ func prepareSandboxRef(
 			return nil, manager.TimeoutOption{}, err
 		}
 		opt.Timeout = new(timeoutValue)
+	}
+	if cmd.Flags().Changed("memory") {
+		opt.Memory = new(sandboxResumeMemory)
 	}
 	return c, opt, nil
 }
@@ -688,6 +724,8 @@ func registerSandboxCreateFlags() {
 		i18n.T(i18n.Msg.Sandbox.FlagBuildID))
 	sandboxCreateCmd.Flags().StringVar(&sandboxCreateOnTimeout, "lifecycle.ontimeout", "",
 		i18n.T(i18n.Msg.Sandbox.FlagOnTimeout))
+	sandboxCreateCmd.Flags().StringVar(&sandboxCreateSnapshot, "lifecycle.snapshot", "",
+		i18n.T(i18n.Msg.Sandbox.FlagSnapshot))
 	sandboxCreateCmd.Flags().BoolVar(&sandboxCreateAutoResume, "lifecycle.autoresume", false,
 		i18n.T(i18n.Msg.Sandbox.FlagAutoResume))
 	sandboxCreateCmd.Flags().BoolVar(&sandboxCreateNetworkAllowPublic, "network.allow-public-traffic", false,
@@ -727,6 +765,10 @@ func registerSandboxKillFlags() {
 func registerSandboxSessionFlags() {
 	sandboxResumeCmd.Flags().Int32VarP(&sandboxResumeTimeout, "timeout", "t", 0,
 		i18n.T(i18n.Msg.Sandbox.FlagTimeoutKeep))
+	sandboxResumeCmd.Flags().BoolVar(&sandboxResumeMemory, "memory", true,
+		i18n.T(i18n.Msg.Sandbox.FlagResumeMemory))
+	sandboxPauseCmd.Flags().BoolVar(&sandboxPauseMemory, "memory", true,
+		i18n.T(i18n.Msg.Sandbox.FlagPauseMemory))
 
 	sandboxConnectCmd.Flags().Int32VarP(&sandboxConnectTimeout, "timeout", "t", 0,
 		i18n.T(i18n.Msg.Sandbox.FlagTimeoutKeep))
