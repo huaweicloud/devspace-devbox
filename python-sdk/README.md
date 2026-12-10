@@ -107,7 +107,7 @@ SDK 的生命周期时长参数接受 10–86400 秒。创建时可传
 `lifecycle.snapshot="filesystem"` 改为只保存文件系统快照（需 `on_timeout="pause"`，不能与 `auto_resume=True` 组合，否则本地抛 `ValueError`，服务端对应 400 `auto_resume_requires_memory_snapshot`）。
 `auto_resume=True` 允许兼容的 Gateway 在首次数据面请求到达时唤醒沙箱；显式 `connect()`/`resume()` 始终可用。
 SDK 会在 `connectToken` 到期前通过 Manager 静默更新连接凭证，不延长沙箱生命周期，用户无需管理 Token。
-暂停保存完整内存和磁盘状态。创建时传入 `network={"allow_public_traffic": False}`，可要求访问应用端口时携带连接凭证；省略时允许匿名访问应用端口。
+默认保存完整内存和磁盘状态；`pause(memory=False)` 只持久化文件系统，恢复时冷启动。创建时传入 `network={"allow_public_traffic": False}`，可要求访问应用端口时携带连接凭证；省略时允许匿名访问应用端口。
 请求超时不改变沙箱生存时间，也不能覆盖服务器入口代理的超时限制。
 
 部署新版 Manager 后，使用现有连接环境变量运行生命周期专项验证：

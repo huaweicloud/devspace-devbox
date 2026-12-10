@@ -107,7 +107,7 @@ devbox sandbox resume <sandboxID> --memory=false
 | 参数 | 说明 |
 | --- | --- |
 | `-t, --timeout` | 恢复后的存活时间，单位秒（10–86400）；省略时使用服务默认时长 |
-| `--memory` | `--memory=false` 允许仅文件系统快照冷启动；未显式传入时不发送该字段，服务端按快照实际类型自适应。`--memory`（默认 true）要求内存快照 |
+| `--memory` | `--memory=false` 允许仅文件系统快照冷启动；未显式传入时不发送该字段，服务端按快照实际类型自适应。`--memory`（或 `--memory=true`）要求内存快照 |
 
 对仅文件系统快照显式要求内存恢复时服务端返回 409 `memory_snapshot_required`，不要重试，改用 `--memory=false` 或省略该参数。
 

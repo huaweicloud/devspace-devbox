@@ -68,8 +68,7 @@ from devbox import Sandbox, SandboxLifecycle
 sandbox = Sandbox.create("default")
 sandbox.files.write("/tmp/report.csv", "id,total\n1,42\n")
 sandbox.pause(memory=False)          # 只保存文件系统
-sandbox = Sandbox.connect(sandbox.sandbox_id)  # 省略 memory：按快照类型自适应
-sandbox.resume(memory=False)         # 显式允许冷启动
+sandbox = Sandbox.connect(sandbox.sandbox_id, memory=False)  # 显式允许冷启动（省略 memory 则按快照类型自适应）
 
 # 超时自动暂停时也选择快照类型
 sandbox = Sandbox.create(
@@ -84,8 +83,7 @@ import { Sandbox } from "devbox-js-sdk";
 const sandbox = await Sandbox.create("default");
 await sandbox.files.write("/tmp/report.csv", "id,total\n1,42\n");
 await sandbox.pause({ memory: false });        // 只保存文件系统
-await Sandbox.connect(sandbox.sandboxId);      // 省略 memory：按快照类型自适应
-await sandbox.resume({ memory: false });       // 显式允许冷启动
+await Sandbox.connect(sandbox.sandboxId, { memory: false });  // 显式允许冷启动（省略 memory 则按快照类型自适应）
 
 // 超时自动暂停时也选择快照类型
 await Sandbox.create("default", {
