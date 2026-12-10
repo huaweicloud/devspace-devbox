@@ -65,6 +65,27 @@ func (c *Client) GetSandbox(ctx context.Context, sandboxID string) (*manager.San
 	return resp.JSON200, nil
 }
 
+// GetSandboxMetrics returns historical resource samples for one sandbox; start and
+// end are optional inclusive Unix seconds.
+func (c *Client) GetSandboxMetrics(
+	ctx context.Context, sandboxID string, start, end *int64,
+) ([]manager.SandboxMetricsPoint, error) {
+	resp, err := c.manager.GetSandboxMetricsWithResponse(ctx, sandboxID, &manager.GetSandboxMetricsParams{
+		Start: start,
+		End:   end,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.HTTPResponse, resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("%s", i18n.T(i18n.Msg.Client.EmptyResponseBody))
+	}
+	return *resp.JSON200, nil
+}
+
 func (c *Client) DeleteSandbox(ctx context.Context, sandboxID string) error {
 	resp, err := c.manager.DeleteSandboxWithResponse(ctx, sandboxID)
 	if err != nil {

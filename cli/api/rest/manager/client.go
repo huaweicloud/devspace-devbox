@@ -153,6 +153,28 @@ type ResumeSandboxJSONRequestBody = TimeoutOption
 
 type SetSandboxTimeoutJSONRequestBody = TimeoutOption
 
+type SandboxMetricsPoint struct {
+	CpuCount          int32   `json:"cpuCount"`
+	CpuPossible       int32   `json:"cpuPossible"`
+	CpuTarget         int32   `json:"cpuTarget"`
+	CpuTargetAttempts int32   `json:"cpuTargetAttempts"`
+	CpuUsedPct        float64 `json:"cpuUsedPct"`
+	CpuWritePendingMs int64   `json:"cpuWritePendingMs"`
+	DiskTotal         int64   `json:"diskTotal"`
+	DiskUsed          int64   `json:"diskUsed"`
+	EnvdVersion       string  `json:"envdVersion"`
+	MemCache          int64   `json:"memCache"`
+	MemTotal          int64   `json:"memTotal"`
+	MemUsed           int64   `json:"memUsed"`
+	Timestamp         string  `json:"timestamp"`
+	TimestampUnix     int64   `json:"timestampUnix"`
+}
+
+type GetSandboxMetricsParams struct {
+	Start *int64 `form:"start,omitempty" json:"start,omitempty"`
+	End   *int64 `form:"end,omitempty" json:"end,omitempty"`
+}
+
 // RequestEditorFn mutates an outgoing request before it is sent.
 type RequestEditorFn func(ctx context.Context, req *http.Request) error
 
@@ -227,6 +249,9 @@ type ClientInterface interface {
 
 	// GetSandbox sends GET /sandboxes/{sandboxID}.
 	GetSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSandboxMetrics sends GET /sandboxes/{sandboxID}/metrics.
+	GetSandboxMetrics(ctx context.Context, sandboxID SandboxID, params *GetSandboxMetricsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ConnectSandboxWithBody sends POST /sandboxes/{sandboxID}/connect with a caller-supplied content type.
 	ConnectSandboxWithBody(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -309,6 +334,18 @@ func (c *Client) DeleteSandbox(ctx context.Context, sandboxID SandboxID, reqEdit
 
 func (c *Client) GetSandbox(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetSandboxRequest(c.Server, sandboxID)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+func (c *Client) GetSandboxMetrics(ctx context.Context, sandboxID SandboxID, params *GetSandboxMetricsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSandboxMetricsRequest(c.Server, sandboxID, params)
 	if err != nil {
 		return nil, err
 	}
@@ -559,6 +596,54 @@ func NewGetSandboxRequest(server string, sandboxID SandboxID) (*http.Request, er
 	return req, nil
 }
 
+func NewGetSandboxMetricsRequest(server string, sandboxID SandboxID, params *GetSandboxMetricsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "sandboxID", sandboxID, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := newOperationRequest(server, http.MethodGet, fmt.Sprintf("/sandboxes/%s/metrics", pathParam0), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		queryValues := req.URL.Query()
+
+		if params.Start != nil {
+			var queryFrag string
+			queryFrag, err = runtime.StyleParamWithOptions("form", true, "start", *params.Start, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"})
+			if err != nil {
+				return nil, err
+			}
+			for _, frag := range strings.Split(queryFrag, "&") {
+				key, value, _ := strings.Cut(frag, "=")
+				queryValues.Set(key, value)
+			}
+		}
+
+		if params.End != nil {
+			var queryFrag string
+			queryFrag, err = runtime.StyleParamWithOptions("form", true, "end", *params.End, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: "int64"})
+			if err != nil {
+				return nil, err
+			}
+			for _, frag := range strings.Split(queryFrag, "&") {
+				key, value, _ := strings.Cut(frag, "=")
+				queryValues.Set(key, value)
+			}
+		}
+
+		req.URL.RawQuery = queryValues.Encode()
+	}
+
+	return req, nil
+}
+
 func NewConnectSandboxRequest(server string, sandboxID SandboxID, body ConnectSandboxJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
 	buf, err := json.Marshal(body)
@@ -751,6 +836,9 @@ type ClientWithResponsesInterface interface {
 
 	// GetSandboxWithResponse sends GET /sandboxes/{sandboxID} and parses the typed response.
 	GetSandboxWithResponse(ctx context.Context, sandboxID SandboxID, reqEditors ...RequestEditorFn) (*GetSandboxResponse, error)
+
+	// GetSandboxMetricsWithResponse sends GET /sandboxes/{sandboxID}/metrics and parses the typed response.
+	GetSandboxMetricsWithResponse(ctx context.Context, sandboxID SandboxID, params *GetSandboxMetricsParams, reqEditors ...RequestEditorFn) (*GetSandboxMetricsResponse, error)
 
 	// ConnectSandboxWithBodyWithResponse sends POST /sandboxes/{sandboxID}/connect with a caller-supplied content type and parses the response.
 	ConnectSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConnectSandboxResponse, error)
@@ -964,6 +1052,61 @@ func (r GetSandboxResponse) StatusCode() int {
 }
 
 func (r GetSandboxResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSandboxMetricsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	JSON200      *[]SandboxMetricsPoint
+	JSON400      *BadRequest
+	JSON401      *Unauthorized
+	JSON404      *NotFound
+	JSON503      *Unavailable
+}
+
+func (r GetSandboxMetricsResponse) GetJSON200() *[]SandboxMetricsPoint {
+	return r.JSON200
+}
+
+func (r GetSandboxMetricsResponse) GetJSON400() *BadRequest {
+	return r.JSON400
+}
+
+func (r GetSandboxMetricsResponse) GetJSON401() *Unauthorized {
+	return r.JSON401
+}
+
+func (r GetSandboxMetricsResponse) GetJSON404() *NotFound {
+	return r.JSON404
+}
+
+func (r GetSandboxMetricsResponse) GetJSON503() *Unavailable {
+	return r.JSON503
+}
+
+func (r GetSandboxMetricsResponse) GetBody() []byte {
+	return r.Body
+}
+
+func (r GetSandboxMetricsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+func (r GetSandboxMetricsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+func (r GetSandboxMetricsResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -1270,6 +1413,14 @@ func (c *ClientWithResponses) GetSandboxWithResponse(ctx context.Context, sandbo
 	return ParseGetSandboxResponse(rsp)
 }
 
+func (c *ClientWithResponses) GetSandboxMetricsWithResponse(ctx context.Context, sandboxID SandboxID, params *GetSandboxMetricsParams, reqEditors ...RequestEditorFn) (*GetSandboxMetricsResponse, error) {
+	rsp, err := c.GetSandboxMetrics(ctx, sandboxID, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSandboxMetricsResponse(rsp)
+}
+
 func (c *ClientWithResponses) ConnectSandboxWithBodyWithResponse(ctx context.Context, sandboxID SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConnectSandboxResponse, error) {
 	rsp, err := c.ConnectSandboxWithBody(ctx, sandboxID, contentType, body, reqEditors...)
 	if err != nil {
@@ -1502,6 +1653,50 @@ func ParseGetSandboxResponse(rsp *http.Response) (*GetSandboxResponse, error) {
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
 		response.JSON404, err = decodeJSON[NotFound](bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+
+	}
+
+	return response, nil
+}
+
+func ParseGetSandboxMetricsResponse(rsp *http.Response) (*GetSandboxMetricsResponse, error) {
+	bodyBytes, err := readResponseBody(rsp)
+
+	response := &GetSandboxMetricsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		response.JSON200, err = decodeJSON[[]SandboxMetricsPoint](bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		response.JSON400, err = decodeJSON[BadRequest](bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		response.JSON401, err = decodeJSON[Unauthorized](bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		response.JSON404, err = decodeJSON[NotFound](bodyBytes)
+		if err != nil {
+			return nil, err
+		}
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 503:
+		response.JSON503, err = decodeJSON[Unavailable](bodyBytes)
 		if err != nil {
 			return nil, err
 		}

@@ -122,6 +122,20 @@ type SandboxMessages struct {
 	FlagBackground      Message
 	FlagUser            Message
 
+	// sandbox metrics (historical resource samples).
+	MetricsShort           Message
+	FlagMetricsStart       Message
+	FlagMetricsEnd         Message
+	FlagMetricsJSON        Message
+	FlagMetricsFollow      Message
+	FlagMetricsInterval    Message
+	MetricsEmpty           Message
+	InvalidMetricsBounds   Message
+	InvalidMetricsInterval Message
+	MetricsSummary         Message
+	MetricsFollowPoint     Message
+	MetricsFollowStopped   Message
+
 	// The streaming connection dropped because the sandbox was destroyed or paused.
 	SessionEndedSandboxGone   Message
 	SessionEndedSandboxPaused Message
