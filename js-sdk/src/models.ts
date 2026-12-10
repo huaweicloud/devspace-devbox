@@ -34,12 +34,14 @@ export type FileType = (typeof FileType)[keyof typeof FileType];
 export interface SandboxLifecycle {
   onTimeout?: 'kill' | 'pause';
   autoResume?: boolean;
+  snapshot?: 'memory' | 'filesystem';
 }
 
 /** Deadline behavior as reported by the Manager API (all fields resolved). */
 export interface SandboxInfoLifecycle {
   onTimeout: 'kill' | 'pause';
   autoResume: boolean;
+  snapshot: 'memory' | 'filesystem';
 }
 
 /** A sandbox template: an image with its default resource footprint. */
@@ -179,6 +181,10 @@ export function parseSandboxInfo(value: WireObject): SandboxInfo {
   if (onTimeout !== 'kill' && onTimeout !== 'pause') {
     throw new ProtocolError('DevBox returned an invalid sandbox lifecycle');
   }
+  const snapshot = lifecycle?.snapshot ?? 'memory';
+  if (snapshot !== 'memory' && snapshot !== 'filesystem') {
+    throw new ProtocolError('DevBox returned an invalid sandbox lifecycle');
+  }
   return {
     sandboxId: stringValue(pick(value, 'sandboxId', 'sandboxID', 'sandbox_id', 'id')),
     templateId: stringValue(pickOr(value, 'default', 'templateId', 'templateID', 'template_id')),
@@ -195,6 +201,7 @@ export function parseSandboxInfo(value: WireObject): SandboxInfo {
       ? {
           autoResume: Boolean(lifecycle.autoResume ?? false),
           onTimeout,
+          snapshot,
         }
       : undefined,
   };
