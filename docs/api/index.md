@@ -206,10 +206,10 @@ func run() error {
 
 | HTTP 状态 | 含义 |
 | --- | --- |
-| 400 | 参数、分页或请求格式错误 |
+| 400 | 参数、分页或请求格式错误；快照组合非法时为 `auto_resume_requires_memory_snapshot`（`lifecycle.snapshot=filesystem` 且 `autoResume=true`） |
 | 401 / 403 | 凭证无效或无权访问 |
 | 404 | 资源不存在、已删除或已到期 |
-| 409 | 当前沙箱状态不允许此操作 |
+| 409 | 当前沙箱状态不允许此操作；显式 `memory:true` 恢复仅文件系统快照时为 `memory_snapshot_required` |
 | 426 | 客户端版本低于服务端支持门槛，`error=upgrade_required`；升级客户端后重试 |
 | 429 | 请求限流、运行配额或隧道配额耗尽 |
 | 500 / 502 / 503 | 服务处理失败或依赖不可用 |

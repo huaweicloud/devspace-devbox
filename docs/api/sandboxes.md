@@ -29,9 +29,10 @@
 | `metadata` | object | 否 | 业务标签，值为字符串 |
 | `autoPause` | boolean | 否 | 到期后暂停而非销毁，默认 false；与 E2B 请求字段一致 |
 | `autoResume` | object / boolean | 否 | 推荐 `{"enabled":true}`，也接受 boolean；启用时要求 `autoPause=true` |
-| `autoPauseMemory` | boolean | 否 | 只支持 true 或省略，保存完整内存快照 |
+| `autoPauseMemory` | boolean | 否 | E2B 兼容别名：`false` 表示只保存文件系统快照；与 `lifecycle.snapshot` 同时传时必须一致，否则返回 400 |
 | `lifecycle.onTimeout` | string | 否 | `kill` 或 `pause`，默认 `kill` |
 | `lifecycle.autoResume` | boolean | 否 | 允许访问时自动恢复，默认 false；启用时 `onTimeout` 必须为 `pause` |
+| `lifecycle.snapshot` | string | 否 | 超时暂停的快照类型：`memory`（默认，含内存）或 `filesystem`（仅文件系统）；`filesystem` 要求 `onTimeout=pause`，且不能与 `autoResume=true` 组合，否则返回 400 `auto_resume_requires_memory_snapshot` |
 
 推荐使用 `autoPause` 与 `autoResume`。原 `lifecycle` 请求继续兼容；同时传两套字段时必须一致，否则返回 400。
 
@@ -99,6 +100,8 @@ curl --fail-with-body "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID" \
 
 请求体可省略，或传入 `{"timeout":300}`。`timeout` 为可选整数，单位秒，范围 10–86400。
 
+可选 `memory` 为 boolean。省略时按快照实际类型自适应：有内存快照则恢复进程现场，仅文件系统快照则冷启动。显式 `memory:true` 要求内存快照，快照仅含文件系统时返回 409 `memory_snapshot_required`；`memory:false` 允许冷启动恢复。
+
 可选 `resume` 为 boolean，默认 true。传 `{"resume":false}` 只为运行中的沙箱准备凭证；沙箱已暂停时返回 409 `sandbox_paused`，不会恢复。SDK 自动换凭证在未允许自动恢复时使用此选项。主动调用 `connect()` 或 `resume()` 仍可恢复 `autoResume=false` 的沙箱。
 
 显式 `timeout=0` 返回 400。连接并恢复暂停沙箱时可传 `autoPause`；设为 false 会同时关闭自动唤醒。仅连接运行中的沙箱时不会修改暂停策略。
@@ -132,22 +135,26 @@ curl --fail-with-body "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/connect" \
 
 `POST /sandboxes/{sandboxID}/pause`
 
-无请求体。请求等待快照保存与暂停完成后返回 HTTP 204，无响应体；已暂停时也返回 204。
+无请求体，或传入 `{"memory":false}`。请求等待快照保存与暂停完成后返回 HTTP 204，无响应体；已暂停时也返回 204。
 
-也可传 `{"memory":true}`。暂停、恢复和连接均接受 `memory:true` 或省略；`memory:false` 返回 400 `memory_snapshot_required`，不会静默改成完整内存恢复。
+`memory` 为唯一语义开关：省略或 `true` 保存完整内存与文件系统快照；`false` 只持久化文件系统，快照更小、暂停更快，恢复时冷启动（文件保留，未结束进程不恢复）。仅文件系统暂停在返回 204 前完成 flush 与落盘，204 即可冷启动恢复的承诺。
+
+恢复时显式 `memory:true` 而快照仅含文件系统，返回 409 `memory_snapshot_required`；不要重试同一请求，改为 `memory:false` 或省略 `memory` 走冷启动。
 
 ```bash
 curl --fail-with-body -X POST "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/pause" \
   -H "X-API-Key: $DEVBOX_API_KEY"
 ```
 
-保存内存与文件状态；HTTP、PTY 和监听连接需要客户端重新建立。Manager 不自动过期清理暂停记录，暂停期间不消耗本次运行的 timeout；恢复依赖原节点、快照和隧道可用。完成前查询仍可能显示 running。其他状态不允许暂停时返回 409。
+保存内存与文件状态；HTTP、PTY 和监听连接需要客户端重新建立。`memory:false` 只保存文件系统，快照不含进程现场。Manager 不自动过期清理暂停记录，暂停期间不消耗本次运行的 timeout；恢复依赖原节点、快照和隧道可用。完成前查询仍可能显示 running。其他状态不允许暂停时返回 409。
 
 ## 恢复沙箱 {#resume}
 
 `POST /sandboxes/{sandboxID}/resume`
 
 请求体可省略，或传入 `{"timeout":300}`。timeout 的单位、范围与创建相同；省略时使用服务默认运行时长。
+
+可选 `memory` 为 boolean，语义与 [connect](#connect) 相同：省略按快照类型自适应，`true` 要求内存快照（仅文件系统快照返回 409 `memory_snapshot_required`），`false` 冷启动恢复。
 
 ```bash
 curl --fail-with-body "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/resume" \
@@ -156,7 +163,7 @@ curl --fail-with-body "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/resume" \
   --data '{"timeout":300}'
 ```
 
-成功返回 HTTP 201 和[沙箱对象](#sandbox)，使用其中最新的访问凭证。恢复后的运行期限重新计算，不承接暂停前剩余秒数；快照中的文件及未结束进程继续保留。当前恢复依赖原节点可用。
+成功返回 HTTP 201 和[沙箱对象](#sandbox)，使用其中最新的访问凭证。恢复后的运行期限重新计算，不承接暂停前剩余秒数；内存快照中的文件及未结束进程继续保留，仅文件系统快照恢复时文件保留、进程冷启动。当前恢复依赖原节点可用。
 
 运行中的沙箱调用 resume 返回 409；希望兼容运行和暂停两种状态时使用 [connect](#connect)。
 
@@ -233,7 +240,7 @@ curl --fail-with-body -X DELETE "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID" \
 | `cpuCount` | integer | CPU 核数 |
 | `memoryMB` / `diskSizeMB` | integer | 内存与磁盘规格，单位 MiB |
 | `metadata` | object | 业务标签，可省略 |
-| `lifecycle` | object | `onTimeout` 与 `autoResume` 配置 |
+| `lifecycle` | object | `onTimeout`、`autoResume` 与 `snapshot`（`memory` / `filesystem`）配置 |
 | `domain` | string | 兼容字段，原生接口返回完整地址，E2B 接口返回基础域名 |
 | `tunnelId` | string | 隧道标识，用于访问沙箱中的应用端口 |
 | `connectToken` | string | 沙箱访问凭证，用于 relay_token Cookie |

@@ -15,7 +15,7 @@
 
 ## 手动暂停与恢复
 
-暂停保存内存和磁盘状态，恢复后仍是同一个沙箱，原有文件及未结束的进程可继续使用。
+暂停默认保存内存和磁盘状态，恢复后仍是同一个沙箱，原有文件及未结束的进程可继续使用。只需要保留文件、希望暂停更快快照更小时，可以只保存文件系统（见下节）。
 
 ::: code-group
 ```python [Python]
@@ -56,6 +56,47 @@ try {
 ::: warning 本地连接不随快照保存
 暂停前关闭命令、PTY 和监听流。恢复后按 PID 重连仍在运行的进程，重新建立监听。SDK 不回放断开期间的输出，也不自动重放可能已执行过的命令。
 :::
+
+## 按场景选择快照类型
+
+`memory` 是暂停、恢复和连接的唯一语义开关：省略或 `true` 保存完整内存快照；`false` 只持久化文件系统，快照更小、暂停更快，恢复时冷启动——文件保留，未结束的进程和内存状态不恢复。
+
+::: code-group
+```python [Python]
+from devbox import Sandbox, SandboxLifecycle
+
+sandbox = Sandbox.create("default")
+sandbox.files.write("/tmp/report.csv", "id,total\n1,42\n")
+sandbox.pause(memory=False)          # 只保存文件系统
+sandbox = Sandbox.connect(sandbox.sandbox_id)  # 省略 memory：按快照类型自适应
+sandbox.resume(memory=False)         # 显式允许冷启动
+
+# 超时自动暂停时也选择快照类型
+sandbox = Sandbox.create(
+    "default",
+    lifecycle=SandboxLifecycle(on_timeout="pause", snapshot="filesystem"),
+)
+```
+
+```js [JavaScript / TypeScript]
+import { Sandbox } from "devbox-js-sdk";
+
+const sandbox = await Sandbox.create("default");
+await sandbox.files.write("/tmp/report.csv", "id,total\n1,42\n");
+await sandbox.pause({ memory: false });        // 只保存文件系统
+await Sandbox.connect(sandbox.sandboxId);      // 省略 memory：按快照类型自适应
+await sandbox.resume({ memory: false });       // 显式允许冷启动
+
+// 超时自动暂停时也选择快照类型
+await Sandbox.create("default", {
+  lifecycle: { onTimeout: "pause", snapshot: "filesystem" },
+});
+```
+:::
+
+恢复省略 `memory` 时按快照实际类型自适应：有内存快照恢复现场，仅文件系统快照冷启动。只有显式 `memory=True` 才会对仅文件系统快照返回 409 `memory_snapshot_required`，此时不要重试，改为 `memory=False` 或省略 `memory`。
+
+`lifecycle.snapshot=filesystem` 与 `autoResume=True` 互斥：客户端在发请求前直接报错；服务端返回 400 `auto_resume_requires_memory_snapshot`。`autoPauseMemory=False` 是 `lifecycle.snapshot=filesystem` 的等价别名。仅文件系统暂停在返回 204 前完成 flush 与落盘，204 即可冷启动恢复。
 
 ## 到期暂停与自动恢复
 

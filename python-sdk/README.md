@@ -99,11 +99,12 @@ Git 的 clone/pull/push 默认 `timeout=300`。PTY 和目录监听不设流读�
 `connect(timeout=300)` 从 Manager 获取 Gateway 连接凭证，本身不建立数据面连接；对运行中的沙箱只延长，对暂停的沙箱先执行恢复。
 `is_running()` 查询管理面状态，不是数据面探活；过期清理期间，状态可能短暂滞后。
 
-`pause()` 保留内存和磁盘并关闭当前数据面连接；`resume(timeout=300)` 恢复同一沙箱并用响应中的新 `connectToken` 覆盖暂停前的 Token，返回当前对象。
+`pause()` 保留内存和磁盘并关闭当前数据面连接；`pause(memory=False)` 只持久化文件系统（快照更小更快，恢复时冷启动）。`resume(timeout=300, memory=None)` 恢复同一沙箱并用响应中的新 `connectToken` 覆盖暂停前的 Token，返回当前对象；`memory` 省略时按快照类型自适应，`memory=True` 要求内存快照（仅文件系统快照抛 `ConflictError`，`code="memory_snapshot_required"`），`memory=False` 允许冷启动。`Sandbox.connect(id, memory=...)` 语义相同。
 Manager 不自动过期清理暂停记录，目前仅支持原节点恢复；实际恢复仍依赖节点、快照和隧道可用。暂停后要保留沙箱，应调用 `close()`，不要退出会自动 `kill()` 的 Sandbox 上下文。
 已有命令/PTY/监听句柄应在暂停前断开，恢复后按 PID 重新连接或重新建立监听，SDK 不自动重放命令。
 SDK 的生命周期时长参数接受 10–86400 秒。创建时可传
-`lifecycle=SandboxLifecycle(on_timeout="pause", auto_resume=True)`，让超时行为改为内存快照暂停。
+`lifecycle=SandboxLifecycle(on_timeout="pause", auto_resume=True)`，让超时行为改为内存快照暂停；
+`lifecycle.snapshot="filesystem"` 改为只保存文件系统快照（需 `on_timeout="pause"`，不能与 `auto_resume=True` 组合，否则本地抛 `ValueError`，服务端对应 400 `auto_resume_requires_memory_snapshot`）。
 `auto_resume=True` 允许兼容的 Gateway 在首次数据面请求到达时唤醒沙箱；显式 `connect()`/`resume()` 始终可用。
 SDK 会在 `connectToken` 到期前通过 Manager 静默更新连接凭证，不延长沙箱生命周期，用户无需管理 Token。
 暂停保存完整内存和磁盘状态。创建时传入 `network={"allow_public_traffic": False}`，可要求访问应用端口时携带连接凭证；省略时允许匿名访问应用端口。

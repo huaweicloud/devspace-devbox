@@ -57,14 +57,14 @@ const page = await client.sandboxes.list({ template: "default", limit: 1000 });
 | `build_id` / `buildId` | 固定模板构建版本 |
 | `envs` | 沙箱环境变量，字符串键值 |
 | `metadata` | 沙箱业务标签，字符串键值 |
-| `lifecycle` | 到期销毁或暂停，是否允许自动恢复 |
+| `lifecycle` | 到期销毁或暂停、自动恢复，以及超时暂停的快照类型（`snapshot`：`memory` / `filesystem`） |
 | `network` | Python `{"allow_public_traffic": false}` / JS `{ allowPublicTraffic: false }`，要求应用端口访问携带[连接凭证](../api/sandboxes.md#application-port)；省略时允许匿名访问应用端口 |
 
 沙箱存活时间支持 10–86400 秒。`lifecycle.on_timeout` / `onTimeout` 为 `"kill"` 或 `"pause"`；`auto_resume` / `autoResume` 仅在到期暂停时启用。运行中的 `connect(timeout=...)` 只延长、不缩短期限；恢复时从恢复成功开始计算新期限。
 
 示例与行为说明见[快速入门](../index.md#创建并使用沙箱)和[生命周期](../guide/lifecycle.md)。
 
-完整快照暂停支持 Python `sandbox.pause(mode="full")`、`sandbox.pause(memory=True)`，JS `sandbox.pause({ mode: "full" })`、`sandbox.pause({ memory: true })`；与无参数暂停等价。`memory=false`、`mode="filesystem"` 明确报错。
+暂停/恢复接受 `memory` 布尔开关：Python `sandbox.pause(memory=False)`、`sandbox.resume(memory=False)`、`Sandbox.connect(id, memory=False)`，JS `sandbox.pause({ memory: false })`、`sandbox.resume({ memory: false })`、`Sandbox.connect(id, { memory: false })`。省略 `memory` 保持全量内存快照，恢复时按快照实际类型自适应；`memory=False` 只保存/冷启动文件系统。`mode` 参数已移除。
 
 ## 模板
 
