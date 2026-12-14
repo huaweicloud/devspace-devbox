@@ -287,19 +287,61 @@ def test_create_uses_manager_contract() -> None:
 
 @pytest.mark.parametrize("public", [True, False])
 def test_create_network_and_full_pause(public: bool) -> None:
+    pauses: list[object] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content)
+        body = json.loads(request.content) if request.content else None
         if request.url.path.endswith("/pause"):
-            assert body == {"memory": True}
+            pauses.append(body)
             return httpx.Response(204)
+        assert body is not None
         assert body["network"] == {"allowPublicTraffic": public}
         return httpx.Response(201, json=connection_response())
 
     with client(handler) as api:
         sandbox = api.sandboxes.create(network={"allow_public_traffic": public})
         sandbox.pause(mode="full")
-        with pytest.raises(ValueError, match="full memory"):
-            sandbox.pause(memory=False)
+        sandbox.pause(mode="filesystem")
+    assert pauses == [None, {"memory": False}]
+
+
+def test_pause_mode_is_validated_before_request() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/connect")
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        sandbox = api.sandboxes.connect("sbx_123")
+        try:
+            with pytest.raises(ValueError, match="mode must be"):
+                sandbox.pause(mode="invalid")  # type: ignore[arg-type]
+        finally:
+            sandbox.close()
+
+
+def test_connect_and_resume_wire_memory_flag() -> None:
+    response = connection_response()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/connect"):
+            assert json.loads(request.content) == {"timeout": 300, "memory": False}
+        else:
+            assert request.url.path.endswith("/resume")
+            assert json.loads(request.content) == {"timeout": 300, "memory": False}
+        return httpx.Response(201, json=response)
+
+    with client(handler) as api:
+        sandbox = api.sandboxes.connect("sbx_123", on_resume="reboot")
+        sandbox.resume(on_resume="reboot")
+        sandbox.close()
+
+
+def test_on_resume_is_validated_before_request() -> None:
+    with (
+        client(lambda _: pytest.fail("request should not be sent")) as api,
+        pytest.raises(ValueError, match="on_resume must be"),
+    ):
+        api.sandboxes.connect("sbx_123", on_resume="invalid")  # type: ignore[arg-type]
 
 
 def test_create_serializes_auto_resume_lifecycle() -> None:
@@ -347,6 +389,102 @@ def test_auto_resume_requires_pause_lifecycle() -> None:
         pytest.raises(ValueError, match="requires"),
     ):
         api.sandboxes.create(lifecycle=SandboxLifecycle(on_timeout="kill", auto_resume=True))
+
+
+def test_create_serializes_object_on_timeout_with_mode() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        api.sandboxes.create(
+            lifecycle=SandboxLifecycle(on_timeout={"action": "pause", "mode": "filesystem"})
+        )
+
+    body = json.loads(captured[0].content)
+    assert body["autoPause"] is True
+    assert body["autoPauseMemory"] is False
+    assert body["lifecycle"] == {"onTimeout": "pause", "autoResume": False}
+
+
+def test_create_serializes_object_on_timeout_full_mode() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        api.sandboxes.create(
+            lifecycle=SandboxLifecycle(on_timeout={"action": "pause", "mode": "full"})
+        )
+
+    body = json.loads(captured[0].content)
+    assert body["autoPauseMemory"] is True
+
+
+def test_create_omits_auto_pause_memory_without_mode() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        api.sandboxes.create(lifecycle=SandboxLifecycle(on_timeout="pause"))
+
+    body = json.loads(captured[0].content)
+    assert "autoPauseMemory" not in body
+    assert body["autoPause"] is True
+
+
+def test_create_object_on_timeout_kill_omits_pause_fields() -> None:
+    captured: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(201, json=connection_response())
+
+    with client(handler) as api:
+        api.sandboxes.create(lifecycle=SandboxLifecycle(on_timeout={"action": "kill"}))
+
+    body = json.loads(captured[0].content)
+    assert body["autoPause"] is False
+    assert "autoPauseMemory" not in body
+
+
+@pytest.mark.parametrize(
+    ("on_timeout", "message"),
+    [
+        ({"action": "hibernate"}, "action must be"),
+        ({"action": "kill", "mode": "full"}, "only allowed when action is 'pause'"),
+        ({"action": "pause", "mode": "snapshot"}, "mode must be"),
+        ({"action": "pause", "keepMemory": False}, "unknown keys"),
+        ({"action": "pause", "surprise": 1}, "unknown keys"),
+        ("hibernate", "on_timeout must be"),
+    ],
+)
+def test_create_rejects_invalid_on_timeout(on_timeout: object, message: str) -> None:
+    with (
+        client(lambda _: pytest.fail("request should not be sent")) as api,
+        pytest.raises(ValueError, match=message),
+    ):
+        api.sandboxes.create(lifecycle=SandboxLifecycle(on_timeout=on_timeout))  # type: ignore[arg-type]
+
+
+def test_auto_resume_rejects_filesystem_mode() -> None:
+    with (
+        client(lambda _: pytest.fail("request should not be sent")) as api,
+        pytest.raises(ValueError, match="cannot be combined"),
+    ):
+        api.sandboxes.create(
+            lifecycle=SandboxLifecycle(
+                on_timeout={"action": "pause", "mode": "filesystem"},
+                auto_resume=True,
+            )
+        )
 
 
 def test_missing_token_expiration_is_not_inferred_from_tunnel_expiration() -> None:
