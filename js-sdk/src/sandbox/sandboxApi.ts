@@ -18,10 +18,12 @@ import {
 import {
   type Page,
   parseConnection,
+  parseMetrics,
   parseSandboxInfo,
   type SandboxConnection,
   type SandboxInfo,
   type SandboxLifecycle,
+  type SandboxMetrics,
   type SandboxOnTimeout,
   type SandboxState,
 } from '../models.js';
@@ -51,6 +53,12 @@ export interface ConnectSandboxOptions {
 
 export interface PauseSandboxOptions {
   mode?: 'full' | 'filesystem';
+}
+
+/** Optional bounds for a historical-metrics query, in Unix seconds or as a Date. */
+export interface MetricsQueryOptions {
+  start?: number | Date;
+  end?: number | Date;
 }
 
 export interface ListSandboxesOptions {
@@ -278,6 +286,42 @@ export function pauseBody(options: PauseSandboxOptions): WireObject | undefined 
     throw new RangeError("mode must be 'full' or 'filesystem'");
   }
   return options.mode === 'filesystem' ? { memory: false } : undefined;
+}
+
+/** Fetches a sandbox's archived metrics by id; shared by the handle method and
+ * the static `Sandbox.getMetrics` entry so the two paths cannot diverge. */
+export async function fetchMetrics(
+  transport: Transport,
+  sandboxId: string,
+  options: MetricsQueryOptions = {},
+): Promise<SandboxMetrics[]> {
+  const params: Record<string, number> = {};
+  if (options.start !== undefined) {
+    params.start = metricsTimestamp(options.start);
+  }
+  if (options.end !== undefined) {
+    params.end = metricsTimestamp(options.end);
+  }
+  const payload = await transport.request(
+    'GET',
+    `/sandboxes/${identifier(sandboxId)}/metrics`,
+    Object.keys(params).length > 0 ? { params } : {},
+  );
+  return objectItems(payload).map(parseMetrics);
+}
+
+function metricsTimestamp(value: number | Date): number {
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    if (!Number.isFinite(ms)) {
+      throw new TypeError('metrics timestamp is an invalid Date');
+    }
+    return Math.floor(ms / 1000);
+  }
+  if (!Number.isFinite(value)) {
+    throw new TypeError('metrics timestamp must be a number or Date');
+  }
+  return Math.floor(value);
 }
 
 function controlTransport(config: ConnectionConfig): Transport {
