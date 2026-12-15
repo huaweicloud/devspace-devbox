@@ -6,7 +6,9 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"time"
@@ -318,19 +320,35 @@ func runSandboxMetricsWithClient(cmd *cobra.Command, sandboxID string, c *client
 			last = *p.Timestamp
 		}
 	}
+	// endFollow ends the stream: the sandbox ended, which is a clean exit, so
+	// kill / pause / expiry all finish with the same message and rc=0.
+	endFollow := func() error {
+		_, _ = fmt.Fprintln(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsFollowStopped))
+		return nil
+	}
 	for {
 		time.Sleep(metricsPollInterval)
 		sbx, err := c.GetSandbox(cmd.Context(), sandboxID)
 		if err != nil {
+			// kill drops the record, so the state query answers 404: the sandbox
+			// is gone, not the query broken. Real faults (5xx / network / 401 /
+			// 403) stay errors.
+			if isSandboxGone(err) {
+				return endFollow()
+			}
 			return err
 		}
 		if sbx.State != manager.Running {
-			_, _ = fmt.Fprintln(cmd.OutOrStdout(), i18n.T(i18n.Msg.Sandbox.MetricsFollowStopped))
-			return nil
+			return endFollow()
 		}
 		start := last.Unix()
 		points, err := c.GetSandboxMetrics(cmd.Context(), sandboxID, &manager.GetSandboxMetricsParams{Start: &start})
 		if err != nil {
+			// The sandbox can be killed between the two requests, so the metrics
+			// query 404s here as well; same clean exit.
+			if isSandboxGone(err) {
+				return endFollow()
+			}
 			return err
 		}
 		fresh := make([]manager.SandboxMetricsPoint, 0, len(points))
@@ -342,6 +360,14 @@ func runSandboxMetricsWithClient(cmd *cobra.Command, sandboxID string, c *client
 		}
 		output.PrintMetricsPoints(cmd.OutOrStdout(), out(cmd), fresh)
 	}
+}
+
+// isSandboxGone reports whether err means the sandbox record no longer exists.
+// Manager answers 404 once a sandbox is killed; 5xx, network and auth failures
+// are not this and must stay errors.
+func isSandboxGone(err error) bool {
+	var apiErr *client.APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
 }
 
 var (
