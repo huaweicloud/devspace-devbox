@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
-
 import re
 import time
-from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Literal
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timezone
+from functools import partial
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Concatenate,
+    Generic,
+    Literal,
+    ParamSpec,
+    TypeVar,
+    cast,
+    overload,
+)
 
 from ..api.client._transport import AsyncTransport, SyncTransport
 from ..connection_config import ConnectionConfig
@@ -29,6 +39,50 @@ if TYPE_CHECKING:
 _TOKEN_REFRESH_WINDOW_SECONDS = 300
 _CONNECT_TOKEN_REFRESHED_HEADER = "X-Devbox-Connect-Token-Refreshed"
 _CONNECT_TOKEN_EXPIRATION_HEADER = "X-Devbox-Connect-Token-Expiration"
+
+_InstT = TypeVar("_InstT")
+_ClassP = ParamSpec("_ClassP")
+_InstanceP = ParamSpec("_InstanceP")
+_ResultT = TypeVar("_ResultT")
+
+
+class _class_or_instance_method(Generic[_InstT, _ClassP, _InstanceP, _ResultT]):
+    """One attribute name callable both on the class and on an instance.
+
+    ``get_metrics`` has two valid call styles: ``Sandbox.get_metrics(sandbox_id)``
+    looks history up by id without a handle, while ``sandbox.get_metrics()`` reuses
+    that handle's control transport. A ``@classmethod`` would drop the instance for
+    the second style, so ``__get__`` returns the class-level callable when the
+    attribute is read from the class and binds the handle-level callable to the
+    instance otherwise. Each style keeps its own signature for type checkers.
+    """
+
+    __slots__ = ("_by_class", "_by_instance")
+
+    def __init__(
+        self,
+        by_class: Callable[_ClassP, _ResultT],
+        by_instance: Callable[Concatenate[_InstT, _InstanceP], _ResultT],
+    ) -> None:
+        self._by_class = by_class
+        self._by_instance = by_instance
+
+    @overload
+    def __get__(
+        self, instance: None, owner: type[object] | None = None
+    ) -> Callable[_ClassP, _ResultT]: ...
+
+    @overload
+    def __get__(
+        self, instance: _InstT, owner: type[object] | None = None
+    ) -> Callable[_InstanceP, _ResultT]: ...
+
+    def __get__(
+        self, instance: _InstT | None, owner: type[object] | None = None
+    ) -> Callable[_ClassP, _ResultT] | Callable[_InstanceP, _ResultT]:
+        if instance is None:
+            return self._by_class
+        return cast(Callable[_InstanceP, _ResultT], partial(self._by_instance, instance))
 
 
 class Sandboxes:
@@ -117,6 +171,26 @@ class Sandboxes:
         return SandboxInfo.from_wire(
             _mapping(self._transport.request("GET", f"/sandboxes/{_id(sandbox_id)}"))
         )
+
+    def get_metrics(
+        self,
+        sandbox_id: str,
+        *,
+        start: int | datetime | None = None,
+        end: int | datetime | None = None,
+    ) -> tuple[SandboxMetrics, ...]:
+        """Fetch a sandbox's archived metrics by id without connecting to it.
+
+        Shares ``GET /sandboxes/{id}/metrics`` with :meth:`Sandbox.get_metrics`:
+        it issues no ``/connect`` or ``/resume``, so a paused sandbox stays paused
+        and a deleted sandbox still returns the series recorded for it.
+        """
+        payload = self._transport.request(
+            "GET",
+            f"/sandboxes/{_id(sandbox_id)}/metrics",
+            params=_metrics_params(start, end),
+        )
+        return _metrics_points(payload)
 
     def list(
         self,
@@ -226,6 +300,26 @@ class AsyncSandboxes:
         return SandboxInfo.from_wire(
             _mapping(await self._transport.request("GET", f"/sandboxes/{_id(sandbox_id)}"))
         )
+
+    async def get_metrics(
+        self,
+        sandbox_id: str,
+        *,
+        start: int | datetime | None = None,
+        end: int | datetime | None = None,
+    ) -> tuple[SandboxMetrics, ...]:
+        """Fetch a sandbox's archived metrics by id without connecting to it.
+
+        Shares ``GET /sandboxes/{id}/metrics`` with :meth:`AsyncSandbox.get_metrics`:
+        it issues no ``/connect`` or ``/resume``, so a paused sandbox stays paused
+        and a deleted sandbox still returns the series recorded for it.
+        """
+        payload = await self._transport.request(
+            "GET",
+            f"/sandboxes/{_id(sandbox_id)}/metrics",
+            params=_metrics_params(start, end),
+        )
+        return _metrics_points(payload)
 
     async def list(
         self,

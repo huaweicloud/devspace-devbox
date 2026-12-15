@@ -326,3 +326,13 @@ async def test_async_sandboxes_get_metrics_by_id_never_connects() -> None:
 
     assert [point.timestamp_unix for point in series] == [1_794_988_800]
     assert seen == [("GET /sandboxes/sbx_123/metrics", {"start": "1000"})]
+
+
+def test_sandbox_get_metrics_by_id_validates_the_id_before_building_a_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DEVBOX_API_KEY", raising=False)
+    monkeypatch.delenv("E2B_API_KEY", raising=False)
+
+    with pytest.raises(ValueError, match="identifier"):
+        Sandbox.get_metrics("sbx/123")
