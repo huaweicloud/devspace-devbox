@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -187,4 +188,154 @@ func TestMetricsReportsInvalidCredentials(t *testing.T) {
 		return
 	}
 	t.Fatalf("expected ErrUnauthorized match, got %v", err)
+}
+
+// metricsSampleJSON renders the single historical sample the follow test
+// servers serve.
+func metricsSampleJSON(ts time.Time) string {
+	return fmt.Sprintf(
+		`[{"timestamp":%q,"timestampUnix":%d,"cpuCount":2,"cpuUsedPct":0.2,"memTotal":%d,"memUsed":%d,"memCache":1024,"diskTotal":%d,"diskUsed":%d}]`,
+		ts.Format(time.RFC3339Nano), ts.Unix(),
+		473*1024*1024, 58*1024*1024, 22064*1024*1024, 1590*1024*1024,
+	)
+}
+
+// runningSandboxJSON is the state poll answer for a sandbox that is still alive.
+func runningSandboxJSON(ts time.Time) string {
+	return fmt.Sprintf(
+		`{"sandboxID":"sbx-1","state":"running","templateID":"base","cpuCount":2,"memoryMB":512,"diskSizeMB":10240,"startedAt":%q,"endAt":null,"lifecycle":{"autoResume":false,"onTimeout":"kill"}}`,
+		ts.Add(-time.Hour).Format(time.RFC3339Nano),
+	)
+}
+
+// writeAPIError answers with a Manager failure body, which the client decodes
+// into *client.APIError with the given status.
+func writeAPIError(w http.ResponseWriter, status int) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintln(w, `{"error":"boom","message":"manager failure"}`)
+}
+
+// followTestServer serves one historical sample and answers the follow loop's
+// state poll with stateStatus; a non-200 status is answered as a Manager
+// failure so the client surfaces it as an *client.APIError.
+func followTestServer(t *testing.T, stateStatus int) *httptest.Server {
+	t.Helper()
+	ts := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /sandboxes/sbx-1/metrics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, metricsSampleJSON(ts))
+	})
+	mux.HandleFunc("GET /sandboxes/sbx-1", func(w http.ResponseWriter, r *http.Request) {
+		if stateStatus != http.StatusOK {
+			writeAPIError(w, stateStatus)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, runningSandboxJSON(ts))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
+
+// killedMidFollowTestServer answers the state poll with a running sandbox but
+// 404s the metrics poll from the second call on: the sandbox was killed between
+// the two requests, which is the race the follow loop has to absorb.
+func killedMidFollowTestServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	ts := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	var metricsCalls atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /sandboxes/sbx-1/metrics", func(w http.ResponseWriter, r *http.Request) {
+		if metricsCalls.Add(1) > 1 {
+			writeAPIError(w, http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, metricsSampleJSON(ts))
+	})
+	mux.HandleFunc("GET /sandboxes/sbx-1", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, runningSandboxJSON(ts))
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return server
+}
+
+// runFollow drives runSandboxMetricsWithClient in --follow mode (zero poll
+// interval) against the fake Manager and returns its stdout and error.
+func runFollow(t *testing.T, server *httptest.Server) (string, error) {
+	t.Helper()
+	c, err := client.New(server.URL, "test-key", server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := metricsPollInterval
+	metricsPollInterval = 0
+	defer func() { metricsPollInterval = old }()
+	sandboxMetricsFollow = true
+	defer func() { sandboxMetricsFollow = false }()
+
+	cmd := &cobra.Command{}
+	cmd.SetContext(context.Background())
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	err = runSandboxMetricsWithClient(cmd, "sbx-1", c)
+	return buf.String(), err
+}
+
+// TestMetricsFollowExitsWhenKilled pins the kill path: DeleteSandbox drops the
+// record, so the state poll answers 404 — the sandbox ended, the command must
+// still exit cleanly with the stopped message instead of failing.
+func TestMetricsFollowExitsWhenKilled(t *testing.T) {
+	out, err := runFollow(t, followTestServer(t, http.StatusNotFound))
+	if err != nil {
+		t.Fatalf("a killed sandbox must end the follow loop cleanly, got error: %v", err)
+	}
+	if want := i18n.T(i18n.Msg.Sandbox.MetricsFollowStopped); !bytes.Contains([]byte(out), []byte(want)) {
+		t.Fatalf("missing follow-stopped message %q in output:\n%s", want, out)
+	}
+}
+
+// TestMetricsFollowExitsWhenMetricsGoMissing pins the race: the state poll still
+// reports running, the sandbox is killed before the metrics poll, so the metrics
+// request 404s and the loop must end cleanly rather than fail.
+func TestMetricsFollowExitsWhenMetricsGoMissing(t *testing.T) {
+	out, err := runFollow(t, killedMidFollowTestServer(t))
+	if err != nil {
+		t.Fatalf("a metrics 404 must end the follow loop cleanly, got error: %v", err)
+	}
+	if want := i18n.T(i18n.Msg.Sandbox.MetricsFollowStopped); !bytes.Contains([]byte(out), []byte(want)) {
+		t.Fatalf("missing follow-stopped message %q in output:\n%s", want, out)
+	}
+}
+
+// TestMetricsFollowKeepsRealFailures pins the boundary the 404 handling must not
+// cross: auth failures and server faults stay errors (rc=1) with the status
+// intact, and the stopped message is not printed for them.
+func TestMetricsFollowKeepsRealFailures(t *testing.T) {
+	for _, status := range []int{
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusInternalServerError,
+		http.StatusServiceUnavailable,
+	} {
+		status := status
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			out, err := runFollow(t, followTestServer(t, status))
+			var apiErr *client.APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("status %d must stay a *client.APIError, got %v", status, err)
+			}
+			if apiErr.StatusCode != status {
+				t.Fatalf("expected status %d, got %d", status, apiErr.StatusCode)
+			}
+			if want := i18n.T(i18n.Msg.Sandbox.MetricsFollowStopped); bytes.Contains([]byte(out), []byte(want)) {
+				t.Fatalf("status %d must not print the follow-stopped message:\n%s", status, out)
+			}
+		})
+	}
 }
