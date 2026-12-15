@@ -7,8 +7,14 @@ from typing import Any
 import httpx
 import pytest
 
+import devbox.sandbox_async.main as async_sandbox_module
+import devbox.sandbox_sync.main as sync_sandbox_module
 from devbox import AsyncDevBox, DevBox, SandboxMetrics
+from devbox.api.client._transport import AsyncTransport, SyncTransport
+from devbox.connection_config import ConnectionConfig
 from devbox.sandbox.sandbox_api import _metrics_timestamp
+from devbox.sandbox_async.main import AsyncSandbox
+from devbox.sandbox_sync.main import Sandbox
 
 
 def _metrics_point(seq: int, **extra: object) -> dict[str, Any]:
@@ -177,3 +183,146 @@ async def test_async_get_metrics_parses_series() -> None:
     assert point.cpu_possible == 4
     assert point.cpu_target is None
     assert point.envd_version == "v0.1.2"
+
+
+def _control_config() -> ConnectionConfig:
+    return ConnectionConfig.resolve(api_key="secret", api_url="https://api.test")
+
+
+def _install_sync_by_id_control(
+    monkeypatch: pytest.MonkeyPatch,
+    seen: list[tuple[str, dict[str, str]]],
+    points: list[dict[str, Any]],
+) -> None:
+    """Routes ``Sandbox.get_metrics(id)`` through the same httpx mock as a client."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((f"{request.method} {request.url.path}", dict(request.url.params)))
+        return httpx.Response(200, json=points)
+
+    transport = SyncTransport(
+        "https://api.test",
+        headers={"X-API-Key": "test"},
+        timeout=30.0,
+        transport=httpx.MockTransport(handler),
+    )
+    config = _control_config()
+    monkeypatch.setattr(
+        sync_sandbox_module, "_sync_control", lambda *_args, **_kwargs: (config, transport)
+    )
+
+
+def _install_async_by_id_control(
+    monkeypatch: pytest.MonkeyPatch,
+    seen: list[tuple[str, dict[str, str]]],
+    points: list[dict[str, Any]],
+) -> None:
+    """Async counterpart of :func:`_install_sync_by_id_control`."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((f"{request.method} {request.url.path}", dict(request.url.params)))
+        return httpx.Response(200, json=points)
+
+    transport = AsyncTransport(
+        "https://api.test",
+        headers={"X-API-Key": "test"},
+        timeout=30.0,
+        transport=httpx.MockTransport(handler),
+    )
+    config = _control_config()
+    monkeypatch.setattr(
+        async_sandbox_module, "_async_control", lambda *_args, **_kwargs: (config, transport)
+    )
+
+
+def test_sandbox_get_metrics_by_id_never_connects(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A running, killed and paused sandbox all take this one by-ID path.
+
+    The lookup must stay a single ``GET /sandboxes/{id}/metrics``: ``/connect`` or
+    ``/resume`` would wake a paused sandbox, and a killed one has no handle left
+    to connect through while the Manager still holds its history.
+    """
+    seen: list[tuple[str, dict[str, str]]] = []
+    _install_sync_by_id_control(monkeypatch, seen, [_metrics_point(1), _metrics_point(0)])
+
+    series = Sandbox.get_metrics("sbx_123")
+
+    assert [point.timestamp_unix for point in series] == [1_794_988_800, 1_794_988_801]
+    assert seen == [("GET /sandboxes/sbx_123/metrics", {})]
+
+
+def test_sandbox_get_metrics_by_id_forwards_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, dict[str, str]]] = []
+    _install_sync_by_id_control(monkeypatch, seen, [])
+    aware = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+
+    assert Sandbox.get_metrics("sbx_123", start=1000, end=aware) == ()
+
+    assert seen == [
+        (
+            "GET /sandboxes/sbx_123/metrics",
+            {"start": "1000", "end": str(int(aware.timestamp()))},
+        )
+    ]
+
+
+def test_sandboxes_get_metrics_by_id_never_connects() -> None:
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((f"{request.method} {request.url.path}", dict(request.url.params)))
+        return httpx.Response(200, json=[_metrics_point(0)])
+
+    with _client(handler) as api:
+        series = api.sandboxes.get_metrics("sbx_123", start=1000)
+
+    assert [point.timestamp_unix for point in series] == [1_794_988_800]
+    assert seen == [("GET /sandboxes/sbx_123/metrics", {"start": "1000"})]
+
+
+def test_get_metrics_by_id_rejects_invalid_bounds_and_id() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("no request is expected for rejected arguments")
+
+    with _client(handler) as api:
+        with pytest.raises(ValueError, match="start"):
+            api.sandboxes.get_metrics("sbx_123", start="1000")  # type: ignore[arg-type]
+        with pytest.raises(ValueError, match="identifier"):
+            api.sandboxes.get_metrics("sbx/123")
+
+
+@pytest.mark.asyncio
+async def test_async_sandbox_get_metrics_by_id_never_connects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, dict[str, str]]] = []
+    _install_async_by_id_control(
+        monkeypatch, seen, [_metrics_point(0, envdVersion="v0.1.2", cpuPossible=4)]
+    )
+
+    series = await AsyncSandbox.get_metrics("sbx_123")
+
+    assert len(series) == 1
+    assert series[0].cpu_possible == 4
+    assert series[0].envd_version == "v0.1.2"
+    assert seen == [("GET /sandboxes/sbx_123/metrics", {})]
+
+
+@pytest.mark.asyncio
+async def test_async_sandboxes_get_metrics_by_id_never_connects() -> None:
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((f"{request.method} {request.url.path}", dict(request.url.params)))
+        return httpx.Response(200, json=[_metrics_point(0)])
+
+    api = AsyncDevBox(
+        api_key="secret", api_url="https://api.test", http_transport=httpx.MockTransport(handler)
+    )
+    try:
+        series = await api.sandboxes.get_metrics("sbx_123", start=1000)
+    finally:
+        await api.close()
+
+    assert [point.timestamp_unix for point in series] == [1_794_988_800]
+    assert seen == [("GET /sandboxes/sbx_123/metrics", {"start": "1000"})]
