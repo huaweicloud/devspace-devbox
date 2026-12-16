@@ -182,6 +182,10 @@ func initSandboxCommandMessages(msgs *SandboxMessages) {
 		ZH: "管理沙箱",
 		EN: "work with sandboxes",
 	}
+	msgs.UnknownSubcommand = Message{
+		ZH: "未知子命令 %q（命令 %q）",
+		EN: "unknown command %q for %q",
+	}
 	msgs.CreateShort = Message{
 		ZH: "创建沙箱并进入其终端",
 		EN: "create a sandbox and connect to its terminal",

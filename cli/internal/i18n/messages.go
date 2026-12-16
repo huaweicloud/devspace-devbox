@@ -53,6 +53,7 @@ type AuthMessages struct {
 
 type SandboxMessages struct {
 	SandboxShort         Message
+	UnknownSubcommand    Message
 	CreateShort          Message
 	InvalidMetadata      Message
 	InvalidEnv           Message
