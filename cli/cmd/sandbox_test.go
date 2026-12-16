@@ -6,8 +6,11 @@ package cmd
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/huaweicloud/devspace-devbox/cli/internal/i18n"
 )
 
 // executeRoot runs the CLI as a user would (`devbox <args...>`) and returns stdout plus
@@ -45,8 +48,12 @@ func TestSandboxUnknownSubcommand(t *testing.T) {
 			if err == nil {
 				t.Fatalf("%v: expected an error (exit code 1), got nil; stdout:\n%s", tc.args, stdout)
 			}
-			if !strings.Contains(stderr, "unknown command") {
-				t.Errorf("%v: expected an unknown-command message on stderr, got %q", tc.args, stderr)
+			want := fmt.Sprintf(i18n.T(i18n.Msg.Sandbox.UnknownSubcommand), tc.args[1], sandboxCmd.CommandPath())
+			if err.Error() != want {
+				t.Errorf("%v: error mismatch:\n got: %q\nwant: %q", tc.args, err.Error(), want)
+			}
+			if !strings.Contains(stderr, want) {
+				t.Errorf("%v: expected %q on stderr, got %q", tc.args, want, stderr)
 			}
 		})
 	}
@@ -87,5 +94,8 @@ func TestSandboxSubcommandErrorsUnchanged(t *testing.T) {
 	}
 	if want := "accepts 1 arg(s), received 0"; !strings.Contains(err.Error(), want) {
 		t.Errorf("sbx info without arguments: expected %q in %q", want, err.Error())
+	}
+	if unknown := fmt.Sprintf(i18n.T(i18n.Msg.Sandbox.UnknownSubcommand), "info", sandboxCmd.CommandPath()); err.Error() == unknown {
+		t.Errorf("sbx info must be routed to its own Args validation, got %q", err.Error())
 	}
 }

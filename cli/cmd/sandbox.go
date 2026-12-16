@@ -24,10 +24,23 @@ import (
 	"github.com/huaweicloud/devspace-devbox/cli/internal/output"
 )
 
+// sandboxCmd is runnable so an unknown subcommand is reported instead of being turned
+// into a help request: without a RunE cobra treats the parent as help-only and exits 0.
 var sandboxCmd = &cobra.Command{
 	Use:     "sandbox",
 	Aliases: []string{"sbx"},
 	Short:   i18n.T(i18n.Msg.Sandbox.SandboxShort),
+	Args:    cobra.ArbitraryArgs,
+	RunE:    runError(runSandboxDefault),
+}
+
+// runSandboxDefault keeps the bare command and `sandbox help` at exit code 0 by printing
+// the parent help; any other argument is an unknown subcommand, which main exits 1 on.
+func runSandboxDefault(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 || args[0] == "help" {
+		return cmd.Help()
+	}
+	return fmt.Errorf(i18n.T(i18n.Msg.Sandbox.UnknownSubcommand), args[0], cmd.CommandPath())
 }
 
 var (
