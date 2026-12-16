@@ -5,7 +5,12 @@
 import { ReadableStream } from 'node:stream/web';
 import { type MockAgent, Response } from 'undici';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProtocolError, RateLimitError, RequestTimeoutError } from '../src/errors.js';
+import {
+  ProtocolError,
+  RateLimitError,
+  RequestTimeoutError,
+  ServiceUnavailableError,
+} from '../src/errors.js';
 import { ConnectStream, Transport } from '../src/internal/transport.js';
 import { connectBody, connectFrame, mockAgent } from './helpers.js';
 
@@ -141,4 +146,69 @@ describe('Transport', () => {
     }
     expect(events).toEqual([{ event: { start: { pid: 7 } } }]);
   });
+
+  it('probes /health once when a connect stream fails to open', async () => {
+    agent = mockAgent();
+    const runtime = agent.get('https://runtime.example.test');
+    runtime
+      .intercept({ path: '/stream', method: 'POST' })
+      .reply(503, { error: { message: 'unavailable' } });
+    runtime.intercept({ path: '/health', method: 'GET' }).reply(404);
+    const transport = new Transport('https://runtime.example.test', {
+      dispatcher: agent,
+      probeDataPlane: true,
+    });
+
+    const error = await collect(transport.connectStream('/stream', {})).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ServiceUnavailableError);
+    expect((error as ServiceUnavailableError).message).toContain('沙箱已删除或已停止，重试无用');
+    agent.assertNoPendingInterceptors();
+  });
+
+  it('probes /health once when a connect stream fails while reading', async () => {
+    agent = mockAgent();
+    const runtime = agent.get('https://runtime.example.test');
+    runtime
+      .intercept({ path: '/stream', method: 'POST' })
+      .reply(200, connectBody({ value: { truncated: true } }), {
+        headers: { 'Content-Type': 'application/connect+json' },
+      });
+    runtime.intercept({ path: '/health', method: 'GET' }).reply(204);
+    const transport = new Transport('https://runtime.example.test', {
+      dispatcher: agent,
+      probeDataPlane: true,
+    });
+
+    const error = await collect(transport.connectStream('/stream', {})).catch(
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ProtocolError);
+    expect((error as ProtocolError).message).toContain('沙箱存活，瞬时问题（端口或代理）');
+    agent.assertNoPendingInterceptors();
+  });
+
+  it('does not probe /health when a connect stream is closed before reading', async () => {
+    agent = mockAgent();
+    const runtime = agent.get('https://runtime.example.test');
+    runtime.intercept({ path: '/health', method: 'GET' }).reply(204);
+    const transport = new Transport('https://runtime.example.test', {
+      dispatcher: agent,
+      probeDataPlane: true,
+    });
+    const stream = transport.connectStream('/stream', {});
+    stream.close();
+
+    await expect(collect(stream)).resolves.toEqual([]);
+    expect(agent.pendingInterceptors().some((item) => item.path === '/health')).toBe(true);
+  });
 });
+
+async function collect(stream: AsyncIterable<unknown>): Promise<unknown[]> {
+  const events: unknown[] = [];
+  for await (const event of stream) {
+    events.push(event);
+  }
+  return events;
+}

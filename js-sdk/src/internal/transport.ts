@@ -48,11 +48,17 @@ export class ConnectStream implements AsyncIterable<WireObject> {
   readonly #controller = new AbortController();
   readonly #open: () => Promise<FetchResponse>;
   readonly #onClose: () => void;
+  readonly #probe: (error: Error) => Promise<void>;
   #closed = false;
 
-  constructor(open: () => Promise<FetchResponse>, onClose: () => void = (): void => {}) {
+  constructor(
+    open: () => Promise<FetchResponse>,
+    onClose: () => void = (): void => {},
+    probe: (error: Error) => Promise<void> = async (): Promise<void> => {},
+  ) {
     this.#open = open;
     this.#onClose = onClose;
+    this.#probe = probe;
   }
 
   close(): void {
@@ -79,10 +85,10 @@ export class ConnectStream implements AsyncIterable<WireObject> {
     const contentType = response.headers.get('content-type')?.split(';', 1)[0]?.toLowerCase();
     if (contentType !== 'application/connect+json') {
       await response.body?.cancel();
-      throw new ProtocolError('EnvD returned an invalid Connect content type');
+      throw await this.#fail(new ProtocolError('EnvD returned an invalid Connect content type'));
     }
     if (!response.body) {
-      throw new ProtocolError('EnvD returned an empty Connect stream');
+      throw await this.#fail(new ProtocolError('EnvD returned an empty Connect stream'));
     }
 
     const decoder = new ConnectDecoder();
@@ -102,7 +108,7 @@ export class ConnectStream implements AsyncIterable<WireObject> {
       if (this.#closed && isAbort(error)) {
         return;
       }
-      throw mapTransportError(error);
+      throw await this.#fail(error);
     } finally {
       try {
         await reader.cancel();
@@ -121,8 +127,14 @@ export class ConnectStream implements AsyncIterable<WireObject> {
       if (this.#closed && isAbort(error)) {
         throw new RequestTimeoutError('stream was closed');
       }
-      throw mapTransportError(error);
+      throw await this.#fail(error);
     }
+  }
+
+  async #fail(error: unknown): Promise<Error> {
+    const mapped = mapTransportError(error);
+    await this.#probe(mapped);
+    return mapped;
   }
 
   get signal(): AbortSignal {
@@ -254,6 +266,7 @@ export class Transport {
         return response;
       },
       () => this.#streams.delete(stream),
+      (error) => this.#probeFailure(error),
     );
     this.#streams.add(stream);
     return stream;
