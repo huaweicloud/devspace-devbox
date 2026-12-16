@@ -21,37 +21,7 @@ import { VERSION } from '../version.js';
 import { objectValue, optionalString, type WireObject } from './wire.js';
 
 const RETRY_DELAYS_MS = [100, 200] as const;
-// Statuses retried when the response carries no ``Should-Retry`` header
-// (e.g. errors from a load balancer in front of the service).
-const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
-const MAX_RETRY_AFTER_SECONDS = 2_147_483;
 type FetchResponse = Awaited<ReturnType<typeof fetch>>;
-
-/**
- * Delay before retrying a failed response, or undefined when it must not be
- * retried. A present ``Should-Retry`` header is authoritative, including an
- * explicit ``false``; without it only 429/502/503/504 are retried.
- * ``Retry-After`` seconds win over the backoff table.
- */
-function responseRetryDelay(response: FetchResponse, attempt: number): number | undefined {
-  const shouldRetry = response.headers.get('Should-Retry');
-  if (shouldRetry === null) {
-    if (!RETRYABLE_STATUSES.has(response.status)) {
-      return undefined;
-    }
-  } else if (shouldRetry.trim().toLowerCase() !== 'true') {
-    return undefined;
-  }
-
-  const retryAfter = response.headers.get('Retry-After');
-  if (retryAfter !== null && /^\d+$/.test(retryAfter.trim())) {
-    const seconds = Number(retryAfter.trim());
-    if (Number.isSafeInteger(seconds) && seconds <= MAX_RETRY_AFTER_SECONDS) {
-      return seconds * 1000;
-    }
-  }
-  return RETRY_DELAYS_MS[Math.min(attempt, RETRY_DELAYS_MS.length - 1)];
-}
 
 export type QueryValue = string | number | boolean | null | undefined;
 export type Query = Record<string, QueryValue>;

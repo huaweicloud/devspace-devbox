@@ -3,7 +3,7 @@
  */
 
 import { Buffer } from 'node:buffer';
-import { CommandExitError, ConfigurationError, ProtocolError } from '../../errors.js';
+import { ConfigurationError, ProtocolError } from '../../errors.js';
 import type { ConnectStream, Transport } from '../../internal/transport.js';
 import { numberValue, objectValue, pick, pickOr, type WireObject } from '../../internal/wire.js';
 import {
