@@ -663,28 +663,6 @@ def _validate_environment(sandbox: Sandbox) -> None:
     _expect_result(result, stdout=f"{sandbox.sandbox_id}|created-731", stderr="")
 
 
-def _validate_metrics(sandbox: Sandbox) -> None:
-    series = _step(
-        "sandbox.get_metrics() | fetch the archived historical resource metrics",
-        sandbox.get_metrics,
-    )
-    LOG.info(f"    samples={len(series)}")
-    _equal(
-        [point.timestamp_unix for point in series],
-        sorted(point.timestamp_unix for point in series),
-    )
-    for point in series:
-        _equal(point.cpu_count > 0, True)
-        _equal(0 <= point.cpu_used_pct <= 100, True)
-        _equal(0 <= point.memory_used_bytes <= point.memory_total_bytes, True)
-        _equal(0 < point.disk_used_bytes <= point.disk_total_bytes, True)
-    if not series:
-        LOG.info(
-            "    NOTE the archive has no samples for this sandbox yet; "
-            "the empty series still validates the API contract"
-        )
-
-
 def _validate_list(client: DevBox, sandbox: Sandbox) -> None:
     page = _step("sandboxes.list(limit=100)", lambda: client.sandboxes.list(limit=100))
     LOG.info(f"    sandboxes={len(page.items)} | current sandbox must be present")
