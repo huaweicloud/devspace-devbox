@@ -29,7 +29,7 @@
 | `metadata` | object | 否 | 业务标签，值为字符串 |
 | `autoPause` | boolean | 否 | 到期后暂停而非销毁，默认 false；与 E2B 请求字段一致 |
 | `autoResume` | object / boolean | 否 | 推荐 `{"enabled":true}`，也接受 boolean；启用时要求 `autoPause=true` |
-| `autoPauseMemory` | boolean | 否 | 只支持 true 或省略，保存完整内存快照 |
+| `autoPauseMemory` | boolean | 否 | 自动暂停的快照策略：`true`（默认）保存完整内存快照；`false` 只存文件系统快照（不含内存镜像，恢复时冷启动） |
 | `lifecycle.onTimeout` | string | 否 | `kill` 或 `pause`，默认 `kill` |
 | `lifecycle.autoResume` | boolean | 否 | 允许访问时自动恢复，默认 false；启用时 `onTimeout` 必须为 `pause` |
 
@@ -99,6 +99,8 @@ curl --fail-with-body "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID" \
 
 请求体可省略，或传入 `{"timeout":300}`。`timeout` 为可选整数，单位秒，范围 10–86400。
 
+可选 `memory` 为 boolean，默认 `true`：恢复暂停沙箱时还原内存快照；显式 `{"memory":false}` 放弃内存镜像，从文件系统快照冷启动恢复（运行中的进程与内存状态丢失）。仅对恢复生效；只连接运行中的沙箱时无效果。
+
 可选 `resume` 为 boolean，默认 true。传 `{"resume":false}` 只为运行中的沙箱准备凭证；沙箱已暂停时返回 409 `sandbox_paused`，不会恢复。SDK 自动换凭证在未允许自动恢复时使用此选项。主动调用 `connect()` 或 `resume()` 仍可恢复 `autoResume=false` 的沙箱。
 
 显式 `timeout=0` 返回 400。连接并恢复暂停沙箱时可传 `autoPause`；设为 false 会同时关闭自动唤醒。仅连接运行中的沙箱时不会修改暂停策略。
@@ -134,7 +136,7 @@ curl --fail-with-body "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/connect" \
 
 无请求体。请求等待快照保存与暂停完成后返回 HTTP 204，无响应体；已暂停时也返回 204。
 
-也可传 `{"memory":true}`。暂停、恢复和连接均接受 `memory:true` 或省略；`memory:false` 返回 400 `memory_snapshot_required`，不会静默改成完整内存恢复。
+也可传 `{"memory":true}`（默认）或 `{"memory":false}`。`memory:false` 只保存文件系统快照（不含内存镜像），下次恢复必须冷启动，运行中的进程与内存状态丢失。恢复和连接接受同名的 `memory` 参数，三处语义一致。
 
 ```bash
 curl --fail-with-body -X POST "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/pause" \
@@ -147,7 +149,7 @@ curl --fail-with-body -X POST "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/pause" \
 
 `POST /sandboxes/{sandboxID}/resume`
 
-请求体可省略，或传入 `{"timeout":300}`。timeout 的单位、范围与创建相同；省略时使用服务默认运行时长。
+请求体可省略，或传入 `{"timeout":300}`。timeout 的单位、范围与创建相同；省略时使用服务默认运行时长。可选 `memory`，默认 `true` 还原内存快照；显式 `{"memory":false}` 放弃内存镜像、从文件系统快照冷启动恢复，也可用于恢复文件系统快照暂停的沙箱。
 
 ```bash
 curl --fail-with-body "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID/resume" \
@@ -276,6 +278,6 @@ const appUrl = `https://${sandbox.getHost(8080)}`;
 
 这两个方法属于 E2B SDK，不是 DevBox SDK 的原生方法。执行命令时省略 `user` 会使用沙箱默认用户。
 
-仅支持完整内存快照。其他非 null 网络字段（例如 `dnsServers`、`httpsPorts`）或 `allow_internet_access:false` 返回 400 `network_policy_unsupported`。创建时非 null 的 `cpuCount`、`volumeMounts`、`iam`、`mcp` 或非空 `Idempotency-Key` 返回 400 `unsupported_create_option`；CPU 规格由模板决定，不支持创建幂等。
+E2B 的 `onTimeout: {mode: 'filesystem'}` 及暂停/恢复的 `keepMemory:false` 会映射为 `memory:false` / `autoPauseMemory:false`，按上述文件系统快照语义处理，不再返回 400。其他非 null 网络字段（例如 `dnsServers`、`httpsPorts`）或 `allow_internet_access:false` 返回 400 `network_policy_unsupported`。创建时非 null 的 `cpuCount`、`volumeMounts`、`iam`、`mcp` 或非空 `Idempotency-Key` 返回 400 `unsupported_create_option`；CPU 规格由模板决定，不支持创建幂等。
 
 恢复请求也接受 `autoPause`；省略时保留原生命周期策略。DevBox 的 `limit=0` 表示不分页；不支持 E2B 的冷恢复、fork、历史指标、沙箱日志或动态网络更新接口。
