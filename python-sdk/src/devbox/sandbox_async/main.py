@@ -25,6 +25,7 @@ from ..sandbox.sandbox_api import (
     AsyncSandboxes,
     _async_control,
     _checked_timeout,
+    _class_or_instance_method,
     _connect_body,
     _gateway_headers,
     _gateway_url,
@@ -39,6 +40,35 @@ from ..sandbox.sandbox_api import (
 
 if TYPE_CHECKING:
     pass
+
+
+async def _metrics_by_id(
+    sandbox_id: str,
+    *,
+    start: int | datetime | None = None,
+    end: int | datetime | None = None,
+    api_key: str | None = None,
+    api_url: str | None = None,
+    request_timeout: float | None = None,
+    headers: Mapping[str, str] | None = None,
+    connect_timeout: float | None = None,
+) -> tuple[SandboxMetrics, ...]:
+    """Fetch archived metrics for a sandbox id with a throwaway control transport.
+
+    The request is a single ``GET /sandboxes/{id}/metrics``: it never calls
+    ``/connect`` or ``/resume``, so a paused sandbox stays paused and a deleted
+    sandbox still returns the series the Manager recorded for it. The transport
+    is closed before returning, whatever the outcome.
+    """
+    # Validate the id and bounds first so bad arguments fail before any transport opens.
+    path = f"/sandboxes/{_id(sandbox_id)}/metrics"
+    params = _metrics_params(start, end)
+    _, transport = _async_control(api_key, api_url, None, request_timeout, headers, connect_timeout)
+    try:
+        payload = await transport.request("GET", path, params=params)
+    finally:
+        await transport.close()
+    return _metrics_points(payload)
 
 
 class AsyncSandbox:
@@ -203,7 +233,7 @@ class AsyncSandbox:
             self._info = replace(self._info, state=SandboxState.STOPPED)
             return False
 
-    async def get_metrics(
+    async def _get_metrics(
         self,
         *,
         start: int | datetime | None = None,
@@ -221,6 +251,10 @@ class AsyncSandbox:
             params=_metrics_params(start, end),
         )
         return _metrics_points(payload)
+
+    # Two entries share one name: ``AsyncSandbox.get_metrics(sandbox_id, ...)``
+    # queries by id without a handle, ``sandbox.get_metrics(...)`` keeps using it.
+    get_metrics = _class_or_instance_method(_metrics_by_id, _get_metrics)
 
     async def set_timeout(self, timeout: int) -> None:
         """Set the sandbox time-to-live in seconds from now."""

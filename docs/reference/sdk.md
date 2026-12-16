@@ -27,7 +27,9 @@
 | `client.sandboxes.list()` | `template`、`states`、`metadata`、`started_after` / `startedAfter`、`order`、`limit`、`next_token` / `nextToken` | 返回 `Page<SandboxInfo>`，包含列表和分页信息 |
 | `sandbox.get_info()` / `getInfo()` | 无 | 查询最新 `SandboxInfo`；`sandbox.info` 为本地已获取的信息 |
 | `sandbox.is_running()` / `isRunning()` | 无 | 返回是否处于运行状态；不存在时返回 false |
-| `sandbox.get_metrics()` / `getMetrics()` | `start`、`end` 可选 | 返回归档的历史资源指标序列，见[历史指标](#历史指标) |
+| `sandbox.get_metrics()` / `getMetrics()` | `start`、`end` 可选 | 返回该句柄沙箱的历史指标序列，见[历史指标](#历史指标) |
+| `Sandbox.get_metrics()` / `Sandbox.getMetrics()` | `sandbox_id` / `sandboxId`、`start`、`end` | 按沙箱 ID 查询历史指标：不连接、不唤醒，已暂停或已销毁的沙箱同样可查 |
+| `client.sandboxes.get_metrics()` | `sandbox_id`、`start`、`end` | 按沙箱 ID 查询历史指标，复用 `DevBox` 客户端（Python，异步为 `await`） |
 | `sandbox.set_timeout()` / `setTimeout()` | `timeout` | 从现在起重设剩余存活秒数，可延长或缩短 |
 | `sandbox.refresh()` | `duration=300` | 保证至少剩余指定秒数，不缩短现有期限 |
 | `sandbox.pause()` | 无 | 保存状态并暂停，等待完成后返回 |
@@ -142,6 +144,39 @@ Python 回调为 `on_stdout`、`on_stderr`，JS 为 `onStdout`、`onStderr`。�
 ## 实时指标
 
 Python `sandbox.envd.get_metrics()` 或 JS `await sandbox.envd.getMetrics()` 返回一次 CPU、内存和磁盘采样。
+
+## 历史指标
+
+入口：`sandbox.get_metrics()` / `getMetrics()` 查当前句柄；`Sandbox.get_metrics(sandbox_id, ...)` / `Sandbox.getMetrics(sandboxId, ...)` 与 Python `client.sandboxes.get_metrics(sandbox_id, ...)` 按沙箱 ID 查询。
+
+历史指标由 Manager 归档，随沙箱生命周期保留：沙箱已暂停或已销毁时仍可按 ID 查询。按 ID 的入口只发送一次 `GET /sandboxes/{id}/metrics`，**不连接也不恢复**沙箱，因此暂停的沙箱查询后仍保持暂停。
+
+`start`、`end` 可选，接受 Unix 秒或 `datetime` / `Date`；省略时返回 Manager 保留的全部采样，指定范围时由 Manager 下采样。返回值按采样时间升序排列，没有采样时为空序列（Python 空元组、JS 空数组）。
+
+::: code-group
+```python [Python]
+from devbox import Sandbox
+
+# 当前句柄
+series = sandbox.get_metrics(start=1_760_000_000)
+
+# 按 ID 查询：不连接、不唤醒，已暂停或已销毁的沙箱同样可查
+archived = Sandbox.get_metrics("sbx_123")
+
+# 复用客户端（异步为 await client.sandboxes.get_metrics(...)）
+via_client = client.sandboxes.get_metrics("sbx_123", start=1_760_000_000)
+```
+
+```js [JavaScript / TypeScript]
+// 当前句柄
+const series = await sandbox.getMetrics({ start: 1_760_000_000 });
+
+// 按 ID 查询：不连接、不唤醒
+const archived = await Sandbox.getMetrics("sbx-1", { start: 1_760_000_000 });
+```
+:::
+
+与[实时指标](#实时指标)的区别：实时指标由沙箱内的 EnvD 返回当前一次采样，需要沙箱处于运行状态；历史指标由 Manager 归档，可在沙箱暂停或销毁后查询。
 
 ## Git
 

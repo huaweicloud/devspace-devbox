@@ -4,9 +4,8 @@
 
 import { ConflictError, NotFoundError, ProtocolError } from '../errors.js';
 import { checkSandboxHealth, Transport } from '../internal/transport.js';
-import { checkedTimeout, identifier, objectItems, objectValue } from '../internal/wire.js';
+import { checkedTimeout, identifier, objectValue } from '../internal/wire.js';
 import {
-  parseMetrics,
   parseSandboxInfo,
   type SandboxConnection,
   type SandboxInfo,
@@ -23,8 +22,10 @@ import {
   connectBody,
   contextFrom,
   controlTransport,
+  fetchMetrics,
   gatewayHeaders,
   gatewayUrl,
+  type MetricsQueryOptions,
   type PauseSandboxOptions,
   pauseBody,
   type SandboxContext,
@@ -40,7 +41,7 @@ import { type DevBoxOptions, resolveConfig } from '../connectionConfig.js';
 const CONNECT_TOKEN_REFRESHED_HEADER = 'X-Devbox-Connect-Token-Refreshed';
 const CONNECT_TOKEN_EXPIRATION_HEADER = 'X-Devbox-Connect-Token-Expiration';
 
-export type { PauseSandboxOptions } from './sandboxApi.js';
+export type { MetricsQueryOptions, PauseSandboxOptions } from './sandboxApi.js';
 
 export class Sandbox {
   readonly commands: Commands;
@@ -153,22 +154,26 @@ export class Sandbox {
   }
 
   /** Fetches this sandbox's downsampled historical resource metrics. */
-  async getMetrics(
-    options: { start?: number | Date; end?: number | Date } = {},
+  async getMetrics(options: MetricsQueryOptions = {}): Promise<SandboxMetrics[]> {
+    return fetchMetrics(this.#control, this.sandboxId, options);
+  }
+
+  /**
+   * Fetches archived metrics by sandbox id without connecting or resuming it:
+   * paused sandboxes stay paused and deleted sandboxes still return the series
+   * recorded for them. Uses a throwaway control transport.
+   */
+  static async getMetrics(
+    sandboxId: string,
+    options: DevBoxOptions & MetricsQueryOptions = {},
   ): Promise<SandboxMetrics[]> {
-    const params: Record<string, number> = {};
-    if (options.start !== undefined) {
-      params.start = metricsTimestamp(options.start);
+    const config = resolveConfig(options);
+    const transport = controlTransport(config);
+    try {
+      return await fetchMetrics(transport, sandboxId, options);
+    } finally {
+      await transport.close();
     }
-    if (options.end !== undefined) {
-      params.end = metricsTimestamp(options.end);
-    }
-    const payload = await this.#control.request(
-      'GET',
-      `/sandboxes/${identifier(this.sandboxId)}/metrics`,
-      Object.keys(params).length > 0 ? { params } : {},
-    );
-    return objectItems(payload).map(parseMetrics);
   }
   /** Reports whether the sandbox is running; false when it no longer exists. */
   async isRunning(): Promise<boolean> {
@@ -392,17 +397,3 @@ export type {
 } from './sandboxApi.js';
 
 export { Sandboxes };
-
-function metricsTimestamp(value: number | Date): number {
-  if (value instanceof Date) {
-    const ms = value.getTime();
-    if (!Number.isFinite(ms)) {
-      throw new TypeError('metrics timestamp is an invalid Date');
-    }
-    return Math.floor(ms / 1000);
-  }
-  if (!Number.isFinite(value)) {
-    throw new TypeError('metrics timestamp must be a number or Date');
-  }
-  return Math.floor(value);
-}

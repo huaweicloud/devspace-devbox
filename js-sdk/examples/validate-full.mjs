@@ -10,6 +10,7 @@ import {
   DevBox,
   DevBoxError,
   NotFoundError,
+  Sandbox,
   SandboxState,
 } from '../dist/index.js';
 
@@ -255,6 +256,28 @@ async function validateSandbox(client, sandbox, validator) {
         );
       }
     });
+    await validator.verify('metrics.byId.running', async () => {
+      const byId = await step(
+        `Sandbox.getMetrics(${sandbox.sandboxId}) | query by id while the sandbox runs`,
+        () => Sandbox.getMetrics(sandbox.sandboxId),
+      );
+      console.log(`    samples=${byId.length} | no connect happened: state stays running`);
+      equal(Array.isArray(byId), true);
+      const byIdStamps = byId.map((point) => point.timestampUnix);
+      equal(JSON.stringify(byIdStamps), JSON.stringify([...byIdStamps].sort((a, b) => a - b)));
+      for (const point of byId) {
+        equal(point.cpuCount > 0, true);
+        equal(point.cpuUsedPct >= 0 && point.cpuUsedPct <= 100, true);
+      }
+      equal(
+        (
+          await step('sandbox.getInfo() | still running after the by-id metrics fetch', () =>
+            sandbox.getInfo(),
+          )
+        ).state,
+        SandboxState.Running,
+      );
+    });
     await validateRuntime(sandbox, validator);
   }
 }
@@ -305,6 +328,19 @@ async function validateLifecycle(client, sandbox, validator) {
   const automaticResume = async (freshConnection) => {
     await step('setTimeout(10) | onTimeout=pause, autoResume=true', () => sandbox.setTimeout(10));
     await waitForState(sandbox, SandboxState.Paused);
+    const pausedSeries = await step(
+      `Sandbox.getMetrics(${sandbox.sandboxId}) | query by id while the sandbox is paused`,
+      () => Sandbox.getMetrics(sandbox.sandboxId),
+    );
+    console.log(`    samples=${pausedSeries.length} | paused fetch must not wake the sandbox`);
+    equal(
+      (
+        await step('sandbox.getInfo() | still paused after the by-id metrics fetch', () =>
+          sandbox.getInfo(),
+        )
+      ).state,
+      SandboxState.Paused,
+    );
     if (freshConnection) {
       await step('sandbox.close() | force a fresh data-plane connection', () => sandbox.close());
     } else {
@@ -529,6 +565,11 @@ async function validateExpiry(client, template) {
   try {
     await waitForState(sandbox, SandboxState.Stopped);
     equal(await step('sandbox.isRunning() | expect false', () => sandbox.isRunning()), false);
+    const stoppedSeries = await step(
+      `Sandbox.getMetrics(${sandbox.sandboxId}) | query by id after the sandbox is gone`,
+      () => Sandbox.getMetrics(sandbox.sandboxId),
+    );
+    console.log(`    samples=${stoppedSeries.length} | series survives the destroyed sandbox`);
   } finally {
     try {
       await step('sandbox.kill() | cleanup is safe even after expiration', () => sandbox.kill());

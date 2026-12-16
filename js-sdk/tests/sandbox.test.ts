@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { DevBox } from '../src/client.js';
 import { ConflictError, ProtocolError } from '../src/errors.js';
 import { parseConnection, SandboxState } from '../src/models.js';
+import { Sandbox } from '../src/sandbox/index.js';
 import { connectBody, mockAgent, sandboxResponse } from './helpers.js';
 
 describe('sandboxes', () => {
@@ -640,5 +641,63 @@ describe('sandboxes', () => {
       total: 1,
     });
     await client.close();
+  });
+});
+
+describe('Sandbox.getMetrics', () => {
+  let agent: MockAgent | undefined;
+  afterEach(async () => {
+    await agent?.close();
+    agent = undefined;
+  });
+
+  const metricsPoint = {
+    timestamp: '2026-11-18T08:00:00Z',
+    timestampUnix: 1_794_988_800,
+    cpuCount: 2,
+    cpuUsedPct: 12.5,
+    memTotal: 2_700_000_000,
+    memUsed: 300_000_000,
+    memCache: 500_000_000,
+    diskTotal: 10_737_418_240,
+    diskUsed: 1_073_741_824,
+  };
+
+  const options = () => ({
+    apiKey: 'test-key',
+    apiUrl: 'https://manager.example.test',
+    dispatcher: agent,
+  });
+
+  // A running, killed and paused sandbox all take this by-id path: only the
+  // metrics GET is registered, so any /connect or /resume would fail the test
+  // (and would wake a paused sandbox in production).
+  it('queries a sandbox by id without connecting or resuming it', async () => {
+    agent = mockAgent();
+    agent
+      .get('https://manager.example.test')
+      .intercept({ path: '/sandboxes/sbx-1/metrics', method: 'GET' })
+      .reply(200, [metricsPoint]);
+
+    const series = await Sandbox.getMetrics('sbx-1', options());
+
+    expect(series).toHaveLength(1);
+    expect(series.at(0)?.timestampUnix).toBe(1_794_988_800);
+    expect(series.at(0)?.cpuUsedPct).toBe(12.5);
+    agent.assertNoPendingInterceptors();
+  });
+
+  it('forwards optional bounds and rejects invalid ids', async () => {
+    agent = mockAgent();
+    agent
+      .get('https://manager.example.test')
+      .intercept({ path: '/sandboxes/sbx-1/metrics?start=1000&end=2000', method: 'GET' })
+      .reply(200, []);
+
+    await expect(
+      Sandbox.getMetrics('sbx-1', { ...options(), start: 1000, end: 2000 }),
+    ).resolves.toEqual([]);
+    await expect(Sandbox.getMetrics('sbx/1', options())).rejects.toThrow('identifier must be');
+    agent.assertNoPendingInterceptors();
   });
 });
