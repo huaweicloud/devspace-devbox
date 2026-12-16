@@ -63,8 +63,8 @@ Skill 封装了以下能力：
 | 主题         | 约束                                                                |
 | ------------ | ------------------------------------------------------------------- |
 | 认证         | CLI 读 `HW_DEVBOX_API_KEY`，SDK 读 `DEVBOX_API_KEY`；一把 Key 通用 |
-| 生命周期     | `timeout` / `duration` 单位为秒，范围 10–86400；`refresh` 只延长不缩短 |
-| 快照类型     | 快照默认完整内存快照；`pause(mode='filesystem')` 只存文件系统，`resume(on_resume='reboot')` / `connect(id, onResume='reboot')` 冷启动恢复（丢失运行中的进程），filesystem 快照不能被网关自动唤醒 |
+| 生命周期     | `timeout` / `duration` 单位为秒，范围 10–86400；`refresh` 只延长不缩短；创建时 `on_timeout` / `onTimeout` 可设 `pause`（到期自动暂停），配合 `auto_resume` / `autoResume` 允许访问时自动恢复 |
+| 快照类型     | 快照默认完整内存快照；`pause(mode='filesystem')` 只存文件系统，`resume(on_resume='reboot')` / `connect(id, onResume='reboot')` 冷启动恢复（丢失运行中的进程），filesystem 快照不能被网关自动唤醒；创建时到期暂停的快照类型用对象形式选择（`on_timeout={"action":"pause","mode":...}` / `onTimeout: {action:'pause', mode}`） |
 | 清理         | Python `with` 退出即删沙箱；CLI 用 `sbx kl`；`sbx kill --all` 批量删除 |
 | 错误         | SDK 异常均继承 `DevBoxError`；CLI 为非零退出码 + 本地化 stderr 提示 |
 | 会话环境变量 | CLI `-e KEY=VAL` 仅作用于当前终端会话，退出后失效                  |
@@ -128,6 +128,7 @@ export DEVBOX_API_KEY="devbox_xxx"       # JS / Python SDK
 | -------- | -------------------------- |
 | 模板     | `default`（别名或模板 ID） |
 | 有效期   | 300 秒                     |
+| 生命周期 | 到期销毁（`on_timeout` 默认 `kill`） |
 | 命令超时 | 60 秒                      |
 | 元数据   | 无                         |
 

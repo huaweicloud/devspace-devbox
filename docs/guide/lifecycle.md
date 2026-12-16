@@ -82,6 +82,8 @@ const sandbox = await Sandbox.create("default", {
 ```
 :::
 
+到期暂停默认保留完整内存快照；只需文件系统快照时传入对象形式（Python `on_timeout={"action": "pause", "mode": "filesystem"}` / JS `onTimeout: { action: "pause", mode: "filesystem" }`），`mode` 取值与手动 `pause()` 一致。对象形式与字符串形式在请求时会被 SDK 展开为相同的 wire 字段；`mode: "filesystem"` 下进程与内存状态不保留，且不支持自动恢复。
+
 自动暂停由服务端定期检查触发，不会在截止时间瞬间完成。实际暂停完成前仍显示 `running`，完成后显示 `paused`。启用自动恢复且服务支持该能力时，再次执行命令或访问文件会触发恢复，首次请求比正常请求慢。
 
 也可以显式调用 `resume()`，或在另一个程序中通过 `Sandbox.connect(id)` 恢复。手动生命周期调用不应被当作无条件可重试操作；失败后先查询状态，避免重复执行用户任务。

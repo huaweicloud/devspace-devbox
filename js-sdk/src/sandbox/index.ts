@@ -38,7 +38,6 @@ export type { SandboxContext };
 
 import { type DevBoxOptions, resolveConfig } from '../connectionConfig.js';
 
-const TOKEN_REFRESH_WINDOW_SECONDS = 300;
 const CONNECT_TOKEN_REFRESHED_HEADER = 'X-Devbox-Connect-Token-Refreshed';
 const CONNECT_TOKEN_EXPIRATION_HEADER = 'X-Devbox-Connect-Token-Expiration';
 

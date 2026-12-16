@@ -2,9 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2027. All rights reserved.
  */
 
-import { Buffer } from 'node:buffer';
 import { CommandExitError, ProtocolError } from '../../errors.js';
-import { numberValue, objectValue, pick, pickOr, type WireObject } from '../../internal/wire.js';
 import type { CommandResult } from '../../models.js';
 import type { Commands, EventSource, OutputHandler } from './index.js';
 import { collectEvents } from './index.js';

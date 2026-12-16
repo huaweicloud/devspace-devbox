@@ -36,10 +36,7 @@ SnapshotMode = Literal["full", "filesystem"]
 """What a pause (or timeout auto-pause) persists: ``full`` keeps the memory
 snapshot, ``filesystem`` persists only the filesystem."""
 
-OnTimeout = (
-    Literal["kill", "pause"]
-    | Mapping[str, object]
-)
+OnTimeout = Literal["kill", "pause"] | Mapping[str, object]
 """Action to take when the sandbox timeout is reached: the bare action
 (``"kill"``/``"pause"``) or a mapping such as ``{"action": "pause",
 "mode": "filesystem"}``, mirroring e2b's discriminated-union option."""
@@ -64,7 +61,9 @@ def normalize_on_timeout(on_timeout: object) -> tuple[str, bool | None]:
     if isinstance(on_timeout, Mapping):
         action = on_timeout.get("action", "kill")
         if action not in {"kill", "pause"}:
-            raise ValueError(f"lifecycle.on_timeout.action must be 'kill' or 'pause' (got {action!r})")
+            raise ValueError(
+                f"lifecycle.on_timeout.action must be 'kill' or 'pause' (got {action!r})"
+            )
         unknown = set(on_timeout) - {"action", "mode"}
         if unknown:
             raise ValueError(f"lifecycle.on_timeout has unknown keys: {sorted(unknown)}")
@@ -74,7 +73,9 @@ def normalize_on_timeout(on_timeout: object) -> tuple[str, bool | None]:
         if mode is None:
             return cast(str, action), None
         if mode not in {"full", "filesystem"}:
-            raise ValueError(f"lifecycle.on_timeout.mode must be 'full' or 'filesystem' (got {mode!r})")
+            raise ValueError(
+                f"lifecycle.on_timeout.mode must be 'full' or 'filesystem' (got {mode!r})"
+            )
         return cast(str, action), mode == "full"
     raise ValueError(
         "lifecycle.on_timeout must be 'kill', 'pause', or a mapping "
