@@ -20,9 +20,9 @@ from ..sandbox.commands.pty import Pty
 from ..sandbox.filesystem.main import Filesystem
 from ..sandbox.git import Git
 from ..sandbox.sandbox_api import (
-    Sandboxes,
     _CONNECT_TOKEN_EXPIRATION_HEADER,
     _CONNECT_TOKEN_REFRESHED_HEADER,
+    Sandboxes,
     _checked_timeout,
     _connect_body,
     _gateway_headers,

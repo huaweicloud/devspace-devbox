@@ -20,9 +20,9 @@ from ..sandbox.commands.pty import AsyncPty
 from ..sandbox.filesystem.main import AsyncFilesystem
 from ..sandbox.git import AsyncGit
 from ..sandbox.sandbox_api import (
-    AsyncSandboxes,
     _CONNECT_TOKEN_EXPIRATION_HEADER,
     _CONNECT_TOKEN_REFRESHED_HEADER,
+    AsyncSandboxes,
     _async_control,
     _checked_timeout,
     _connect_body,

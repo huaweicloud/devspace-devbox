@@ -588,57 +588,6 @@ def validate_git(sandbox: Sandbox, validator: Validator) -> None:
     )
 
 
-def _validate_envd_runtime(sandbox: Sandbox) -> None:
-    health = _step(
-        "envd.health() | probe the data plane and read the EnvD version", sandbox.envd.health
-    )
-    LOG.info(f"    envd_version={health.envd_version!r}")
-    _equal(bool(health.envd_version), True)
-
-    metrics = _step(
-        "envd.get_metrics() | collect one realtime CPU, memory and disk sample",
-        sandbox.envd.get_metrics,
-    )
-    LOG.info(
-        f"    cpu={metrics.cpu_count}x {metrics.cpu_used_pct:.2f}%"
-        f" | hotplug possible={metrics.cpu_possible} target={metrics.cpu_target}"
-        f" attempts={metrics.cpu_target_attempts} pending={metrics.cpu_write_pending_ms}ms"
-        f" | memory={metrics.mem_used}/{metrics.mem_total} bytes"
-        f" | disk={metrics.disk_used}/{metrics.disk_total} bytes"
-    )
-    _equal(metrics.cpu_count > 0, True)
-    _equal(metrics.cpu_possible is not None, True)
-    _equal(metrics.cpu_target is not None, True)
-    _equal(metrics.cpu_target_attempts is not None, True)
-    _equal(metrics.cpu_write_pending_ms is not None, True)
-    if metrics.cpu_possible is not None:
-        _equal(metrics.cpu_possible >= metrics.cpu_count, True)
-    if metrics.cpu_target is not None:
-        _equal(metrics.cpu_target >= 0, True)
-    if metrics.cpu_target_attempts is not None:
-        _equal(metrics.cpu_target_attempts >= 0, True)
-    if metrics.cpu_write_pending_ms is not None:
-        _equal(metrics.cpu_write_pending_ms >= 0, True)
-    _equal(0 <= metrics.cpu_used_pct <= 100, True)
-    _equal(0 <= metrics.mem_used <= metrics.mem_total, True)
-    _equal(0 <= metrics.mem_cache <= metrics.mem_total, True)
-    _equal(0 < metrics.disk_used <= metrics.disk_total, True)
-    age = abs((datetime.now(timezone.utc) - metrics.timestamp).total_seconds())
-    if age > 60:
-        raise AssertionError(f"EnvD metric timestamp is {age:.1f}s away from local clock")
-    kills = metrics.oom_kills
-    LOG.info(f"    oom_kills={'unknown' if kills is None else len(kills)}")
-    for kill in kills or ():
-        _equal(kill.seq >= 0, True)
-        _equal(bool(kill.process), True)
-
-    envs = _step("envd.get_envs() | read the merged runtime environment", sandbox.envd.get_envs)
-    LOG.info(f"    env_keys={sorted(envs)}")
-    _equal(envs.get("DEVBOX_ID"), sandbox.sandbox_id)
-    _equal(envs.get("DEVBOX_TEMPLATE_ID"), sandbox.info.template_id)
-    _equal(envs.get("DEVBOX_SDK_ENV"), "created-731")
-
-
 def _validate_terminal_result(result: CommandResult) -> None:
     lines = result.stdout.replace("\r", "").splitlines()
     _equal(result.exit_code, 7)
@@ -653,6 +602,28 @@ def _validate_environment(sandbox: Sandbox) -> None:
         lambda: sandbox.commands.run(command),
     )
     _expect_result(result, stdout=f"{sandbox.sandbox_id}|created-731", stderr="")
+
+
+def _validate_metrics(sandbox: Sandbox) -> None:
+    series = _step(
+        "sandbox.get_metrics() | fetch the archived historical resource metrics",
+        sandbox.get_metrics,
+    )
+    LOG.info(f"    samples={len(series)}")
+    _equal(
+        [point.timestamp_unix for point in series],
+        sorted(point.timestamp_unix for point in series),
+    )
+    for point in series:
+        _equal(point.cpu_count > 0, True)
+        _equal(0 <= point.cpu_used_pct <= 100, True)
+        _equal(0 <= point.memory_used_bytes <= point.memory_total_bytes, True)
+        _equal(0 < point.disk_used_bytes <= point.disk_total_bytes, True)
+    if not series:
+        LOG.info(
+            "    NOTE the archive has no samples for this sandbox yet; "
+            "the empty series still validates the API contract"
+        )
 
 
 def _validate_list(client: DevBox, sandbox: Sandbox) -> None:
