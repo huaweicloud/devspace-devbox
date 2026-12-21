@@ -92,6 +92,15 @@ Python 的 `with Sandbox.create(...)` 会在离开代码块时执行删除。需
 
 沙箱默认存活 300 秒，到期销毁。更长任务或暂停恢复，请阅读[生命周期](./guide/lifecycle.md)。
 
+## 让服务常驻（长期运行）
+
+沙箱内的后台进程（包括 `background=True` 启动的 Web 服务）与沙箱同生命周期：**沙箱一到期或被删除，沙箱里所有进程都会一起结束**，之后通过应用端口访问就会失败。
+
+- `commands.run(timeout=...)` 的 `timeout`（默认 60 秒）只是**单次命令的等待 / 断线重连时限**，不是沙箱存活时间，调大它并不会让服务活得更久。
+- 沙箱存活时间由 `Sandbox.create(timeout=...)` 决定（默认 300 秒，最长 86400 秒）。
+- 需要长时间常驻时二选一：① 创建时把 `timeout` 设大（如 `timeout=86400`），并在到期前循环调用 `sandbox.refresh(3600)` 续期；② 或用 `SandboxLifecycle(on_timeout="pause", auto_resume=True)` 到期暂停、访问时自动恢复。
+- **不要用 `with Sandbox.create(...)` 包住要常驻的服务**——离开 `with` 代码块会执行 `kill()` 删除沙箱。请手动创建、用完只调用 `close()`（它只断开本地连接，不删沙箱），并保存 `sandbox_id` 以便之后用 `Sandbox.connect(id)` 重连。
+
 ## 最佳实践
 
 - [兼容E2B生态](./best-practices/e2b.md)

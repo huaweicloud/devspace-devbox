@@ -36,6 +36,10 @@
 
 遇到 429 时降低请求频率，并检查是否为资源配额限制。对命令执行、文件写入等操作，不应在结果不明时直接重复提交。
 
+## 浏览器访问应用端口返回 502 / 503、服务打不开
+
+最常见原因是**沙箱已到期销毁、被停止，或后台服务进程已退出**（`background=True` 不会让进程比沙箱活得久，`commands.run(timeout=...)` 也不延长沙箱寿命）。排查：① 用 `sandbox.get_info()` / `getInfo()`、`is_running()` / `isRunning()` 确认沙箱是否还在（已销毁时通常查不到，需要重建）；② 用 `sandbox.commands.list()` 看后台进程是否还在，不在就重新启动服务；③ 需要长期运行，请创建时设更大的 `timeout` 并定期 `refresh()`，或改用暂停 + 自动恢复。网关现在会在响应中返回明确原因（例如 `sandbox host is offline … may have expired or been stopped`，沙箱已过期时还会给出 `ended_at` 时间）。
+
 ## 提交问题
 
 提供 SDK 版本、Python 或 Node.js 版本、发生时间、方法名、错误码及请求 ID；命令问题附退出码与脱敏输出。不要附 API Key、Token、私钥或敏感文件内容。
