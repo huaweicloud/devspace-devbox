@@ -61,7 +61,23 @@ const page = await client.sandboxes.list({ template: "default", limit: 1000 });
 | `envs` | 沙箱环境变量，字符串键值 |
 | `metadata` | 沙箱业务标签，字符串键值 |
 | `lifecycle` | 到期销毁或暂停，是否允许自动恢复 |
-| `network` | Python `{"allow_public_traffic": false}` / JS `{ allowPublicTraffic: false }`，要求应用端口访问携带[连接凭证](../api/sandboxes.md#application-port)；省略时允许匿名访问应用端口 |
+| `network` | Python 用 `allow_public_traffic`，JS/TS 用 `allowPublicTraffic`。默认允许匿名访问应用端口，设为 `False` / `false` 后要求连接凭证 |
+
+创建沙箱时要求应用端口鉴权。
+
+::: code-group
+```python [Python]
+sandbox = Sandbox.create("default", network={"allow_public_traffic": False})
+```
+
+```js [JavaScript / TypeScript]
+const sandbox = await Sandbox.create("default", {
+  network: { allowPublicTraffic: false },
+});
+```
+:::
+
+公开预览时可显式设为 `True` / `true`。地址与鉴权示例见 [访问应用端口](../api/sandboxes.md#application-port)。
 
 沙箱存活时间支持 10–86400 秒。`lifecycle.on_timeout` / `onTimeout` 为 `"kill"` 或 `"pause"`，也接受对象形式（Python `{"action": "pause", "mode": ...}` / JS `{ action: "pause", mode: ... }`）：`action` 取值同上，`mode` 指定到期暂停的快照类型——`"full"`（默认，含内存快照）或 `"filesystem"`（仅文件系统，恢复时冷启动）。对象形式发请求时会被 SDK 展开为 wire 字段，REST 契约里 `onTimeout` 仍只有两个字符串值。`auto_resume` / `autoResume` 仅在到期暂停时启用，且不可与 `"filesystem"` 模式组合（此类快照必须显式 `connect()` 恢复）。运行中的 `connect(timeout=...)` 只延长、不缩短期限；恢复时从恢复成功开始计算新期限。
 

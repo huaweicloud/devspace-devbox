@@ -26,7 +26,17 @@ devbox sandbox create <templateID>
 | `-u, --user` | 在沙箱内以指定用户打开终端，用户须已存在 |
 | `--lifecycle.ontimeout` | 到期动作：`pause` 或 `kill` |
 | `--lifecycle.autoresume` | 到期暂停后允许网关自动恢复，需配合 `--lifecycle.ontimeout pause` |
-| `--network.allow-public-traffic=false` | 应用端口访问需要连接凭证；省略此选项时允许匿名访问应用端口 |
+| `--network.allow-public-traffic=<true\|false>` | 应用端口的匿名访问设置。省略或传 `true` 时允许匿名访问，传 `false` 时需要连接凭证 |
+
+```bash
+# 创建沙箱，访问应用端口时要求连接凭证
+devbox sandbox create default -d --network.allow-public-traffic=false
+
+# 创建沙箱，允许浏览器直接访问应用端口
+devbox sandbox create default -d --network.allow-public-traffic=true
+```
+
+应用地址和 HTTP 请求头见 [访问应用端口](../api/sandboxes.md#application-port)。
 
 ### 只创建不进终端
 

@@ -27,6 +27,7 @@
 | `timeout` | integer | 否 | 存活秒数，10–86400；省略时使用服务默认值（通常 300 秒）；显式传 0 返回 400 |
 | `envVars` | object | 否 | 沙箱环境变量，值为字符串 |
 | `metadata` | object | 否 | 业务标签，值为字符串 |
+| `network.allowPublicTraffic` | boolean | 否 | 默认 `true`，允许匿名访问应用端口。`false` 要求携带沙箱连接凭证。详见[访问应用端口](#application-port) |
 | `autoPause` | boolean | 否 | 到期后暂停而非销毁，默认 false；与 E2B 请求字段一致 |
 | `autoResume` | object / boolean | 否 | 推荐 `{"enabled":true}`，也接受 boolean；启用时要求 `autoPause=true` |
 | `autoPauseMemory` | boolean | 否 | 自动暂停的快照策略：`true`（默认）保存完整内存快照；`false` 只存文件系统快照（不含内存镜像，恢复时冷启动） |
@@ -39,10 +40,12 @@
 curl --fail-with-body "$DEVBOX_API_URL/sandboxes" \
   -H "X-API-Key: $DEVBOX_API_KEY" \
   -H 'Content-Type: application/json' \
-  --data '{"templateID":"default","timeout":300,"envVars":{"APP_MODE":"demo"},"metadata":{"project":"example"},"lifecycle":{"onTimeout":"pause","autoResume":true}}'
+  --data '{"templateID":"default","timeout":300,"network":{"allowPublicTraffic":false},"envVars":{"APP_MODE":"demo"},"metadata":{"project":"example"},"lifecycle":{"onTimeout":"pause","autoResume":true}}'
 ```
 
 成功返回 HTTP 201 和[沙箱对象](#sandbox)。保存 `sandboxID`。沙箱内请求使用响应中的 `envdUrl` 和 `connectToken`。
+
+`network.allowPublicTraffic` 接受 JSON 布尔值 `true` 或 `false`。传入字符串等不支持的值时，返回 HTTP 400 `network_policy_unsupported`。
 
 模板或指定 Build 不可用时返回 404；资源或依赖暂不可用时可返回 503；请求或资源配额耗尽时返回 429。出现 `tunnel_quota_exceeded` 时，需释放账户下闲置沙箱或隧道。
 
@@ -256,11 +259,24 @@ curl --fail-with-body -X DELETE "$DEVBOX_API_URL/sandboxes/$SANDBOX_ID" \
 | EnvD：执行命令、读写文件 | `https://abcdefgh-49983.devbox-s2.hwtunnel.com` |
 | 应用监听 8080 | `https://abcdefgh-8080.devbox-s2.hwtunnel.com` |
 
-上表中的隧道 ID 和域名后缀仅为示例，实际以后端响应为准。创建时设置 `network.allowPublicTraffic=false` 的沙箱，访问应用端口时需传 `X-Access-Token: <envdAccessToken>`，否则返回 401。生成地址不会改变访问权限。
+实际地址以后端响应为准。
+
+| 创建时的设置 | 访问应用端口 |
+| --- | --- |
+| 省略 `network` 或 `allowPublicTraffic`，或显式设置 `true` | 网关允许匿名访问，可以直接用浏览器打开应用地址 |
+| `network.allowPublicTraffic=false` | 请求需携带 `X-Access-Token`，值取自创建或连接响应中的 `envdAccessToken`。未携带有效凭证时返回 401 |
+
+以下示例假设 `APP_URL` 已设为应用地址，`ENVD_ACCESS_TOKEN` 已设为当前沙箱的连接凭证。
+
+```bash
+curl --fail-with-body -H "X-Access-Token: ${ENVD_ACCESS_TOKEN}" "${APP_URL}"
+```
+
+连接凭证过期后，可通过 [连接沙箱](#connect) 获取新凭证。此设置控制应用端口的入站访问，恢复时沿用创建时的设置。EnvD 的命令、文件和终端接口始终需要连接凭证。
 
 ## E2B 兼容说明 {#e2b}
 
-兼容 `POST /v2/sandboxes`、`GET /v2/sandboxes`、`POST /v2/sandboxes/{sandboxID}/connect`，复用上述业务逻辑、鉴权和配额。E2B 接口返回的 `sandboxID` 使用固定 tunnelId 作为公开别名；单沙箱操作同时接受该别名与原 UUID，仍按当前凭证所属 Namespace 隔离。
+兼容 `POST /v2/sandboxes`、`GET /v2/sandboxes`、`POST /v2/sandboxes/{sandboxID}/connect`，复用上述业务逻辑、鉴权和配额。`POST /v2/sandboxes` 也接受 `network.allowPublicTraffic`，默认值和应用端口鉴权规则相同。E2B 接口返回的 `sandboxID` 使用固定 tunnelId 作为公开别名；单沙箱操作同时接受该别名与原 UUID，仍按当前凭证所属 Namespace 隔离。
 
 E2B 客户端使用响应中的基础域名 `domain` 拼接端口地址。直接访问 EnvD 时使用完整的 `envdUrl`。列表可按 metadata 筛选，包括中文和特殊字符。
 

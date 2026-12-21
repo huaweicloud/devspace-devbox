@@ -78,6 +78,8 @@ try {
 
 `default` 是 Base 模板的别名。需要用 OpenCode 写代码时，使用 `opencode` 模板，按[个人网站示例](./best-practices/opencode-web-demo.md)配置模型 API Key。规格和预装组件见[选择模板](./guide/templates.md)。
 
+需要通过浏览器预览沙箱中的 Web 应用时，先在沙箱内启动服务，再使用[应用端口地址](./api/sandboxes.md#application-port)。创建时可用 `allowPublicTraffic`（JS/TS）或 `allow_public_traffic`（Python）控制应用端口是否允许匿名访问。
+
 ## 保留还是删除
 
 | 操作 | 效果 |

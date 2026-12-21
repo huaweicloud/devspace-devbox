@@ -39,6 +39,8 @@ try {
 }
 ```
 
+示例设置 `network.allowPublicTraffic: false`，访问应用端口时须携带沙箱连接凭证。省略此设置时允许匿名访问。应用地址和请求示例见 [访问应用端口](../api/sandboxes.md#application-port)。
+
 示例显式传入了 Base 模板上可用的 `root`。在其他模板上执行命令时，使用该模板中实际存在的用户。
 
 ## 用 E2B CLI 执行同一个流程
