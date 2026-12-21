@@ -89,7 +89,7 @@ try {
 
 非零退出码默认抛出 `CommandExitError`。需要自行判断时，Python 传入 `check=False`，JS 传入 `{ check: false }`。
 
-Python 前台命令到达超时期限且输出流正常结束却未返回退出状态时，抛出 `RequestTimeoutError`。后台句柄的 `wait()` 不根据调用时间推断超时；流结束但没有退出状态时返回 `ProtocolError`，明确的超时仍返回 `RequestTimeoutError`。命令超时与沙箱存活时间独立。
+Python 前台命令到达超时期限且输出流正常结束却未返回退出状态时，抛出 `RequestTimeoutError`。后台句柄的 `wait()` 不根据调用时间推断超时；流结束但没有退出状态时返回 `ProtocolError`，明确的超时仍返回 `RequestTimeoutError`。命令超时与沙箱存活时间独立。另外，`background=True` 启动的服务会随沙箱到期一起结束；需要长期常驻请参考[让服务常驻](../index.md#让服务常驻长期运行)。
 
 ## 指定执行用户
 
